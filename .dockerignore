@@ -1,0 +1,14 @@
+*
+!Dockerfile
+!backend/
+!backend/**
+!frontend/
+frontend/*
+!frontend/dist/
+!frontend/dist/**
+!resources/
+!resources/**
+!models/
+!models/**
+**/__pycache__/
+**/*.pyc

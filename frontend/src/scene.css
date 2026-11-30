@@ -1,0 +1,30 @@
+/* Shared matte background for CT frames, HU slices and both 3D renderers.
+   Transparent pixels reveal the same surface without changing image values. */
+.scene,.hu-slice,.plane {
+ --scene-top:#c5d3df;
+ --scene-bottom:#9fb3c6;
+ --scene-halo:rgba(241,247,251,.45);
+ background:radial-gradient(ellipse at 40% 28%,var(--scene-halo),transparent 70%),
+            linear-gradient(150deg,var(--scene-top),var(--scene-bottom));
+ border-color:#8ca2b575;
+ box-shadow:inset 0 1px 0 #ffffff60;
+}
+:root[data-theme=light] .scene,:root[data-theme=light] .hu-slice,:root[data-theme=light] .plane {
+ --scene-top:#f0f4f7;
+ --scene-bottom:#d5e0e9;
+ --scene-halo:rgba(255,255,255,.7);
+}
+.scene .scene-control {border-right:1px solid #71899e55}
+.scene .scene-control:last-child {border-right:0}
+.scene .scene-caption {
+ color:#2e495e;
+ background:#f8fbfdd9;
+ border:1px solid #ffffffa6;
+ border-radius:6px;
+ padding:6px 9px;
+ font-weight:550;
+ box-shadow:0 2px 8px #29445c0a;
+}
+.scene .scene-message {color:#304d65}
+.scene .scene-message.error {color:#972f24;background:#fff4efdf;padding:12px}
+.plane .plane-head,.plane .plane-footer,.plane .plane-head button {color:#304d65}

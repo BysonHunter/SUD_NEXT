@@ -1,0 +1,28 @@
+name: sud-next-local
+services:
+  app:
+    image: sud-next:local
+    build:
+      context: .
+      args:
+        SCIENTIFIC_BASE: ${SUDNEXT_SCIENTIFIC_BASE:-python:3.11-slim}
+    environment:
+      SUDNEXT_SMTP_HOST: ${SUDNEXT_SMTP_HOST:-}
+      SUDNEXT_SMTP_USER: ${SUDNEXT_SMTP_USER:-}
+      SUDNEXT_SMTP_PASSWORD: ${SUDNEXT_SMTP_PASSWORD:-}
+      SUDNEXT_PUBLIC_URL: ${SUDNEXT_PUBLIC_URL:-http://127.0.0.1:8092}
+    ports: ['127.0.0.1:8092:8092']
+    volumes: ['./data:/data']
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs: ['/tmp:size=512m']
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 12g
+    cpus: 4
+    stop_grace_period: 20s
+    healthcheck:
+      test: [CMD, python, -c, 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8092/api/health",timeout=5)']
+      interval: 15s
+      timeout: 6s
+      retries: 3

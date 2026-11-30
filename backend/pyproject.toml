@@ -1,0 +1,12 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+[project]
+name = "sudnext"
+version = "0.1.0"
+requires-python = ">=3.11,<3.13"
+description = "Local CT analysis with an independent physical geometry core"
+[project.scripts]
+sudnext = "sudnext.cli:main"
+[tool.setuptools.packages.find]
+where = ["src"]

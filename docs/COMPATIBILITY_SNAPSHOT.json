@@ -1,0 +1,60 @@
+{
+  "source_commit": "0d53e048c53f352f60026c0f5ed805ed0a6b8faa",
+  "files": [
+    {
+      "source": "Application\\src\\sud_yolo26\\imaging\\dicom_source.py",
+      "destination": "backend\\src\\sudnext\\compat\\imaging\\dicom_source.py",
+      "sha256": "6549cee0747059fdd8e39d4f625fe71986a2f96ab9e6972eeae0d265a7def14b"
+    },
+    {
+      "source": "Application\\src\\sud_yolo26\\imaging\\lps.py",
+      "destination": "backend\\src\\sudnext\\compat\\imaging\\lps.py",
+      "sha256": "752e35b618fb4a55c0a245e5abeda00eacb2acfa2f75c0785d09a42781797fe9"
+    },
+    {
+      "source": "Application\\src\\sud_yolo26\\imaging\\ordering.py",
+      "destination": "backend\\src\\sudnext\\compat\\imaging\\ordering.py",
+      "sha256": "20f94e1556f905b562e6f5f3c2e094e79c4c5b32974a19c0a6b19dd34cc7478a"
+    },
+    {
+      "source": "Application\\src\\sud_yolo26\\imaging\\pipeline.py",
+      "destination": "backend\\src\\sudnext\\compat\\imaging\\pipeline.py",
+      "sha256": "07c45cef851d4ce739c33c653c6cc7552a4ec7616f146e0902230cfe9641799b"
+    },
+    {
+      "source": "Application\\src\\sud_yolo26\\imaging\\projections.py",
+      "destination": "backend\\src\\sudnext\\compat\\imaging\\projections.py",
+      "sha256": "e89d13f2cb351df81f8112aec534c41e8e80cad46ee1309a837b1a244aca6283"
+    },
+    {
+      "source": "Application\\src\\sud_yolo26\\imaging\\selection.py",
+      "destination": "backend\\src\\sudnext\\compat\\imaging\\selection.py",
+      "sha256": "e57e0ba34250bc0f0917d80601cc68d5c176de1613623ab38e2058256d2ce3e7"
+    },
+    {
+      "source": "Application\\src\\sud_yolo26\\analysis\\assembly.py",
+      "destination": "backend\\src\\sudnext\\compat\\assembly.py",
+      "sha256": "0957ccdbfcabca16ec892c3722ccfc85f5fc1cd3c8f955dd84810e9fda79ed83"
+    },
+    {
+      "source": "Web_app\\backend\\sudweb\\archive.py",
+      "destination": "backend\\src\\sudnext\\compat\\archive.py",
+      "sha256": "81626b6fc74ac5411d833b764b08c1942efd4af212e2c9c3320baeab84cc4c57"
+    },
+    {
+      "source": "Application\\weights\\kidney_yolo26.pt",
+      "destination": "models\\kidney_yolo26.pt",
+      "sha256": "b148032482ce254bfc59f1400f216676e9aa0740782d51016ca17a91b752f62c"
+    },
+    {
+      "source": "Application\\src\\sud_yolo26\\resources\\fonts\\DejaVuSerifCondensed.ttf",
+      "destination": "resources\\DejaVuSerifCondensed.ttf",
+      "sha256": "398f168f1e3eab90480d6921be7a6f78e225bee4fe0e47b9b79214fff3766e62"
+    },
+    {
+      "source": "Application/src/sud_yolo26/imaging/geometry.py",
+      "sha256": "85748c0315aa555f0cd21d13d774238a2846638320876361964b291f1f48014f",
+      "destination": "backend/src/sudnext/compat/imaging/geometry.py"
+    }
+  ]
+}
