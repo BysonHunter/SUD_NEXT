@@ -10,8 +10,8 @@ export default function VolumeScene({result,selected,stoneOnly=false}:{result:Re
  const [choice,setChoice]=useState<{key:string;side:Side|'both'}>();
  const side=choice?.key===selectionKey?choice.side:selectedSide;
  useEffect(()=>setChoice(undefined),[selectionKey]);
- const [experiment,setExperiment]=useState({study:result.study_id,on:false});
- const segmented=experiment.study===result.study_id&&experiment.on;
+ const [experiment,setExperiment]=useState({study:result.study_id,on:true});
+ const segmented=experiment.study!==result.study_id||experiment.on;
  const [density,setDensity]=useState(.5),[showDense,setShowDense]=useState(true);
  const front=useRef(()=>{});
  if(stoneOnly){const stone=result.stones.find(s=>s.id===selected);return stone?<StoneVoxelPanel key={result.study_id+stone.id} result={result} stone={stone} layer={stone.layer}/>:<p>Выберите камень</p>}
@@ -24,6 +24,6 @@ export default function VolumeScene({result,selected,stoneOnly=false}:{result:Re
    <button onClick={()=>front.current()}>Вид спереди ↺</button>
   </div>
   <KidneyVoxelScene key={`${result.study_id}/${selected}/${side}`} result={result} selected={selected} side={side} density={density} segmented={segmented} showDense={showDense} front={front}/>
-  <p className="volume-note">Розовый: воксели тканей почки в области детектора; оттенок меняется по HU. Камни показаны отдельными HU-вокселями поверх полупрозрачного контекста, оранжевый: другие участки HU &gt;160. Объёмы имеют общую геометрию LPS (мм), полный размер камней сохранён. Экспериментальная маска выключена по умолчанию и не используется в расчётах или PDF. Ткани ROI и экспериментальная маска не являются подтверждённой анатомической сегментацией.</p>
+  <p className="volume-note">Розовый: воксели тканей почки в области детектора; оттенок меняется по HU. Камни показаны отдельными HU-вокселями поверх полупрозрачного контекста, оранжевый: другие участки HU &gt;160. Объёмы имеют общую геометрию LPS (мм), полный размер камней сохранён. Экспериментальная маска включена по умолчанию; её можно отключить. Она не используется в расчётах или PDF. Ткани ROI и экспериментальная маска не являются подтверждённой анатомической сегментацией.</p>
  </section>;
 }

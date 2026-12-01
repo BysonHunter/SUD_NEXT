@@ -2,8 +2,8 @@ param([switch]$Console)
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $branch=& git -c "safe.directory=$($PSScriptRoot.Replace('\','/'))" branch --show-current
-if ($branch -ne 'experiment/kidney-region-growing') {
-    throw 'Select the local experiment/kidney-region-growing branch first.'
+if ($branch -notin @('main','experiment/kidney-region-growing')) {
+    throw 'Select main or experiment/kidney-region-growing first.'
 }
 if (-not (Test-Path -LiteralPath '.venv/Scripts/pythonw.exe')) {
     & (Join-Path $PSScriptRoot 'setup_desktop.ps1') -BuildFrontend

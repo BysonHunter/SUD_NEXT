@@ -53,9 +53,16 @@ try:
                 if s['errors']:raise RuntimeError(str(s['errors']))
                 if stage=='open' and s['study']:
                     js("[...document.querySelectorAll('.segmented button')][1].click()")
+                    stage='default'
+                elif stage=='default' and s['ready'] and s['status']=='right:available':
+                    assert s['side']=='right',s
+                    window.grab().save(str(output/'pink-default.png'));checks['default_enabled']=s
+                    js("document.querySelector('.kidney-scene canvas').dataset.qa='retained'; document.querySelectorAll('.volume-tools input[type=checkbox]')[0].click()")
                     stage='base'
                 elif stage=='base' and s['ready']:
+                    if s['status']!='disabled':return
                     assert s['side']=='right' and s['status']=='disabled',s
+                    assert s['retained'] and s['camera']==checks['default_enabled']['camera'],s
                     window.grab().save(str(output/'pink-context.png'));checks['baseline']=s
                     js("document.querySelector('.kidney-scene canvas').dataset.qa='retained'; document.querySelectorAll('.volume-tools input[type=checkbox]')[0].click()")
                     stage='experiment'
