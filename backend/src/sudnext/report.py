@@ -81,6 +81,24 @@ def pdf_bytes(result,decisions,revision,generated_at=None):
             pdf.set_y(y+83)
             pdf.cell(0, 6, 'Трёхмерная форма камня и срез объёма', ln=1, align='C')
             pdf.image(str(shape), x=15, w=180)
+            from .report_voxels import report_voxel_figures
+            from .storage import study_dir
+            import numpy as np
+            mask=np.load(study_dir(result.study_id)/'run'/stone.mask_file,allow_pickle=False)
+            hu_voxels,density_voxels=report_voxel_figures(mask,result.spacing_xyz_mm,Path(temporary))
+            pdf.add_page()
+            pdf.cell(0,9,f'Воксельная структура камня / {stone.id}',ln=1)
+            pdf.cell(0,7,'Распределение HU',ln=1)
+            pdf.image(str(hu_voxels),x=12,y=pdf.get_y(),w=186,h=88.35)
+            pdf.ln(91)
+            pdf.cell(0,7,'Распределение расчётной плотности',ln=1)
+            pdf.image(str(density_voxels),x=12,y=pdf.get_y(),w=186,h=88.35)
+            pdf.ln(91)
+            pdf.multi_cell(0,6,f'Средняя расчётная плотность: {m.density_g_cm3:.3f} г/см³.\n'
+                'Модель: ρ = 0.000485 × HU + 1.539 г/см³. Цвета: диапазоны плотности\n'
+                'с представителями 1.7-2.4 г/см³, как в прежней версии.\n'
+                'Полный объём и срез показаны в одном масштабе; оси в миллиметрах.\n'
+                'Крупные массивы укрупняются только для рисунка; расчёты не меняются.')
         from .core.lithotripsy import laser_table
         table=laser_table(m.mass_g)
         pdf.add_page()
