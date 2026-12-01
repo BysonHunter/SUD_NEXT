@@ -287,6 +287,14 @@ def kidney_mesh(identity:str,side:str):
     except KeyError: raise HTTPException(404,'Почка не найдена')
 
 
+@app.get('/api/studies/{identity}/kidneys/{side}/volume')
+def kidney_volume(identity:str,side:str,experimental:bool=False):
+    require_result(identity)
+    from .segmentation.display import kidney_volume_for
+    try:return kidney_volume_for(identity,side,experimental)
+    except KeyError:raise HTTPException(404,'Почка не найдена')
+
+
 @app.get('/api/studies/{identity}/voxels/{stone_id}')
 def stone_voxels(identity:str,stone_id:str):
     require_result(identity)

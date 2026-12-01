@@ -32,7 +32,7 @@ def largest(mask):
     return labels == sizes.argmax()
 
 
-def kidney_surfaces(volume, roi, affine):
+def kidney_context(volume, roi, affine):
     """Soft tissue context restricted to detector ROI; explicitly NOT segmentation.
 
     Resample display input only to ~1.2 mm. Close/fill the tissue envelope to avoid
@@ -52,8 +52,15 @@ def kidney_surfaces(volume, roi, affine):
     soft = ndi.binary_closing(np.pad(soft, pads), structure=ball)
     soft = soft[tuple(slice(int(r), -int(r)) for r in radius)]
     soft = largest(np.stack([ndi.binary_fill_holes(p) for p in soft]))
+    return crop,soft,crop>160,step
+
+
+def kidney_surfaces(volume, roi, affine):
+    crop,soft,high,step=kidney_context(volume,roi,affine)
+    spacing = np.linalg.norm(np.asarray(affine)[:3, :3], axis=0)
+    lo=roi.lower_xyz
     envelope = surface(soft, lo, affine, step)
-    dense = surface(crop > 160, lo, affine, step)
+    dense = surface(high, lo, affine, step)
     return dict(envelope=envelope, dense=dense, side=roi.side, threshold_hu=160,
                 representation='approximate_tissue_context_inside_detection_roi',
                 spacing_display_mm=(spacing*step).tolist())
