@@ -43,6 +43,8 @@ uniform mat3 voxelBasis;
 uniform float maxHU;
 uniform float minHU;
 uniform float density;
+uniform float paletteBase;
+uniform bool kidneyMode;
 in vec3 rayOrigin;
 in vec3 rayDirection;
 out vec4 outColor;
@@ -69,10 +71,11 @@ void main(){
   float stop=min(next,end);
   float hu=texelFetch(huVolume,ivec3(cell),0).r;
   if(hu>minHU && stop>t){
-   float level=clamp((hu-160.0)/max(maxHU-160.0,1.0),0.0,1.0);
+   float level=clamp((hu-paletteBase)/max(maxHU-paletteBase,1.0),0.0,1.0);
    vec3 color=texture(huPalette,vec2(level,0.5)).rgb;
    // Density is optical depth per physical distance, not the camera angle.
-   float alpha=1.0-exp(-density*(0.015+2.2*pow(level,3.5))*(stop-t)*mmPerT/reference);
+   float optical=kidneyMode?(0.09+0.12*level):(0.015+2.2*pow(level,3.5));
+   float alpha=1.0-exp(-density*optical*(stop-t)*mmPerT/reference);
    vec3 point=rayOrigin+(t+1e-5)*ray;
    vec3 edge=min(fract(point),1.0-fract(point));
    float edges=step(edge.x,0.025)+step(edge.y,0.025)+step(edge.z,0.025);
@@ -90,7 +93,7 @@ void main(){
  outColor=vec4(accumulated.rgb/accumulated.a,accumulated.a);
 }`;
 
-export function voxelMaterial(data:VoxelGrid,volume:THREE.Data3DTexture,palette:THREE.DataTexture,cut:boolean){
+export function voxelMaterial(data:VoxelGrid,volume:THREE.Data3DTexture,palette:THREE.DataTexture,cut:boolean,kidneyMode=false){
  const size=[...data.shape_zyx].reverse();
  return new THREE.RawShaderMaterial({glslVersion:THREE.GLSL3,vertexShader:vertex,fragmentShader:fragment,
   side:THREE.BackSide,transparent:true,depthWrite:false,
@@ -98,7 +101,8 @@ export function voxelMaterial(data:VoxelGrid,volume:THREE.Data3DTexture,palette:
    clipUpper:{value:new THREE.Vector3(...(cut?data.cut_upper_xyz.map((n,i)=>n/data.display_step_xyz[i]!):size) as [number,number,number])},
    voxelMm:{value:new THREE.Vector3(...data.voxel_size_mm as [number,number,number])},
    voxelBasis:{value:new THREE.Matrix3().setFromMatrix4(volumeMatrix(data))},
-   maxHU:{value:Math.max(161,data.hu_max)},minHU:{value:160},density:{value:.8}}});
+   maxHU:{value:kidneyMode?250:Math.max(data.threshold_hu+1,data.hu_max)},minHU:{value:data.threshold_hu},
+   paletteBase:{value:data.threshold_hu},kidneyMode:{value:kidneyMode},density:{value:.8}}});
 }
 
 export function volumeMatrix(data:VoxelData){
