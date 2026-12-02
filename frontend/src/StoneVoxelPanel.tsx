@@ -6,14 +6,15 @@ import type {Result,Stone} from './types';
 import {decode,volumeMatrix,voxelMaterial} from './stoneVoxels';
 import type {VoxelData,VoxelGrid} from './stoneVoxels';
 import './stone-voxels.css';
-import {voxelSurface,addSurfaceLights,disposeSurface} from './voxelSurface';
+import {addSurfaceLights,disposeSurface} from './voxelSurface';
 import type {SurfaceMesh} from './voxelSurface';
+import {stoneSurface} from './stoneSurface';
 
 export default function StoneVoxelPanel({result,stone,layer,compact=false,onExpand}:{result:Result;stone:Stone;layer:number;compact?:boolean;onExpand?:()=>void}){
  const [data,setData]=useState<VoxelGrid>();const [error,setError]=useState('');
  const [density,setDensity]=useState(.8);const [threshold,setThreshold]=useState(160);const [front,setFront]=useState(0);
  const [draft,setDraft]=useState('160');
- const [surface,setSurface]=useState(0),[cut,setCut]=useState(false);
+ const [surface,setSurface]=useState(.35),[cut,setCut]=useState(false);
  const [comparison,setComparison]=useState(true);
  useEffect(()=>{const abort=new AbortController();setData(undefined);setError('');setDensity(.8);setThreshold(160);setDraft('160');
   void api<VoxelData>(`/studies/${result.study_id}/voxels/${stone.id}`,{signal:abort.signal}).then(value=>{if(!abort.signal.aborted)setData(decode(value))}).catch(e=>{if(!abort.signal.aborted)setError(String(e))});
@@ -23,7 +24,7 @@ export default function StoneVoxelPanel({result,stone,layer,compact=false,onExpa
   {!data&&!error&&<p className="voxel-message">Загрузка HU-вокселей…</p>}{error&&<p className="voxel-message error" role="alert">{error}</p>}
   {data&&<>
    <div className="voxel-views">{compact&&<HUSlice data={data} layer={layer} representative={stone.layer}/>}
-    <VoxelScene data={data} density={density} threshold={threshold} front={front} surface={surface} cut={cut} comparison={comparison}/>
+    <VoxelScene data={data} surfacePath={`/studies/${result.study_id}/stone-surfaces/${stone.id}`} density={density} threshold={threshold} front={front} surface={surface} cut={cut} comparison={comparison}/>
     <HUScale data={data}/>
    </div>
    <div className="voxel-tools"><label>Непрозрачность <input aria-label="Непрозрачность HU-вокселей" type="range" min=".15" max="2" step=".05" value={density} onChange={e=>setDensity(Number(e.target.value))}/></label>
@@ -33,9 +34,9 @@ export default function StoneVoxelPanel({result,stone,layer,compact=false,onExpa
     <label>Показывать HU &gt; <input aria-label="Нижняя граница HU вокселей" type="number" min="160" max={Math.max(160,Math.ceil(data.hu_max)-1)} value={draft}
      onChange={e=>{setDraft(e.target.value);const value=Number(e.target.value);if(value>=160&&value<data.hu_max)setThreshold(value)}}
      onBlur={()=>{const value=Math.min(Math.max(160,Number(draft)),Math.max(160,data.hu_max-1));setThreshold(value);setDraft(String(value))}}/></label>
-    <button onClick={()=>setFront(v=>v+1)}>Вид спереди ↺</button><button onClick={()=>{setDensity(.8);setThreshold(160);setDraft('160');setSurface(0);setCut(false)}}>Сброс HU</button>
+    <button onClick={()=>setFront(v=>v+1)}>Вид спереди ↺</button><button onClick={()=>{setDensity(.8);setThreshold(160);setDraft('160');setSurface(.35);setCut(false)}}>Сброс HU</button>
    </div>
-   <p className="voxel-note">Цвет соответствует HU; плотные воксели менее прозрачны. В режиме сравнения полный объём и срез показаны рядом с общей ориентацией камер. Можно выбрать одну модель. Оболочка строится по запросу в фоновом потоке. Поверхность соответствует исходному порогу отображаемой маски, а не изменяемому порогу HU; 0 отключает оболочку. Срез 15% обрезает оба слоя в одной сцене.
+   <p className="voxel-note">Цвет соответствует HU; плотные воксели менее прозрачны. В режиме сравнения полный объём и срез показаны рядом с общей ориентацией камер. Можно выбрать одну модель. Гладкая поверхность строится методом Marching Cubes по исходной маске камня (HU &gt;160), мягко сглаживается и упрощается. Ползунок «Поверхность» регулирует её непрозрачность; 0 отключает оболочку. Изменяемый порог HU влияет только на воксели. Срез 15% обрезает оба слоя в одной сцене.
     {' '}Размеры ROI: {data.extent_xyz_mm.map(v=>v.toFixed(2)).join(' × ')} мм. Изменение отображения не меняет расчётные параметры.
     {data.resampled&&' Крупный объём для отображения усреднён; исходная маска и измерения сохранены.'}</p>
   </>}
@@ -73,7 +74,7 @@ function HUSlice({data,layer,representative}:{data:VoxelGrid;layer:number;repres
 }
 
 type View={scene:THREE.Scene;camera:THREE.OrthographicCamera;controls:OrbitControls;node:HTMLDivElement;configure:(cut:boolean)=>void;dispose:()=>void};
-function VoxelScene({data,density,threshold,front,surface,cut,comparison}:{data:VoxelGrid;density:number;threshold:number;front:number;surface:number;cut:boolean;comparison:boolean}){
+function VoxelScene({data,surfacePath,density,threshold,front,surface,cut,comparison}:{data:VoxelGrid;surfacePath:string;density:number;threshold:number;front:number;surface:number;cut:boolean;comparison:boolean}){
  const host=useRef<HTMLDivElement>(null),update=useRef(()=>{}),frontal=useRef(()=>{});
  const options=useRef({density,threshold,surface,cut,comparison});options.current={density,threshold,surface,cut,comparison};
  const [error,setError]=useState(''),[ready,setReady]=useState(false),[warning,setWarning]=useState(''),[overlay,setOverlay]=useState(false),[loading,setLoading]=useState(false);
@@ -135,7 +136,7 @@ function VoxelScene({data,density,threshold,front,surface,cut,comparison}:{data:
      if(state.mesh){state.mesh.visible=options.current.surface>0;state.mesh.material.opacity=options.current.surface}
      if(options.current.surface>0&&!state.mesh&&!state.pending&&!state.failed){
       state.pending=true;const generation=++state.generation;
-      void voxelSurface(data,0xdbeaf4,options.current.surface,4,clipped).then(shell=>{
+      void stoneSurface(data,surfacePath,options.current.surface,4,clipped).then(shell=>{
        if(closed||generation!==state.generation){disposeSurface(shell);return}state.pending=false;state.mesh=shell;shell.visible=options.current.surface>0;shell.material.opacity=options.current.surface;scene.add(shell);flags();draw();
       }).catch(()=>{if(!closed&&generation===state.generation){state.pending=false;state.failed=true;setWarning('Оболочка недоступна; HU-воксели продолжают отображаться.');flags();draw()}});
      }
@@ -154,8 +155,8 @@ function VoxelScene({data,density,threshold,front,surface,cut,comparison}:{data:
   return()=>{closed=true;cancelAnimationFrame(frame);observer?.disconnect();update.current=()=>{};frontal.current=()=>{};
    views.forEach(v=>{v.dispose();v.controls.dispose();v.node.remove()});geometries.forEach(g=>g.dispose());owned.forEach(m=>m.dispose());labels.forEach(t=>t.dispose());texture.dispose();palette.dispose();renderer?.dispose();renderer?.domElement.remove();
   };
- },[data]);
- return <div className="scene voxel-scene" ref={host} data-voxel-ready={ready} data-grid-shape={data.shape_zyx.join(',')} data-surface-overlay={overlay} data-view-mode={comparison?'compare':'single'}>
+ },[data,surfacePath]);
+ return <div className="scene voxel-scene" ref={host} data-voxel-ready={ready} data-grid-shape={data.shape_zyx.join(',')} data-surface-method="marching-cubes-taubin" data-surface-overlay={overlay} data-view-mode={comparison?'compare':'single'}>
   {loading&&<div className="surface-warning" role="status">Построение оболочки в фоновом потоке…</div>}
   {warning&&<div className="surface-warning" role="status">{warning}</div>}
   {!ready&&!error&&<div className="scene-message">Построение HU-вокселей…</div>}{error&&<div className="scene-message error" role="alert">{error}</div>}

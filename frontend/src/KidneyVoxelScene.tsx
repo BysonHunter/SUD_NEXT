@@ -6,11 +6,13 @@ import {api} from './api';
 import type {Result,Side} from './types';
 import {decode,volumeMatrix,voxelMaterial} from './stoneVoxels';
 import type {VoxelData,VoxelGrid} from './stoneVoxels';
-import {voxelSurface,addSurfaceLights,disposeSurface} from './voxelSurface';
+import {addSurfaceLights,disposeSurface} from './voxelSurface';
 import type {SurfaceMesh} from './voxelSurface';
+import {kidneySurface,kidneyPalette} from './kidneySurface';
+import {stoneSurface} from './stoneSurface';
 
 type Volume={status:'disabled'|'available'|'rejected'|'failed';warnings:string[];tissue:VoxelData|null;dense:VoxelData|null};
-type Asset={shell?:SurfaceMesh;pending?:boolean;failed?:boolean;data:VoxelGrid;color:number;order:number;surfaceEnabled:boolean;mesh:THREE.Mesh;material:THREE.RawShaderMaterial;volume:THREE.Data3DTexture;palette:THREE.DataTexture};
+type Asset={shell?:SurfaceMesh;surfacePath?:string|undefined;stonePath?:string|undefined;pending?:boolean;failed?:boolean;data:VoxelGrid;color:number;order:number;surfaceEnabled:boolean;mesh:THREE.Mesh;material:THREE.RawShaderMaterial;volume:THREE.Data3DTexture;palette:THREE.DataTexture};
 type Layers={base?:Asset|undefined;experiment?:Asset|undefined;dense?:Asset|undefined;stones:Asset[]};
 const sides={right:'Правая почка',left:'Левая почка'};
 
@@ -43,22 +45,22 @@ export default function KidneyVoxelScene({result,selected,side,density,segmented
   const scene=new THREE.Scene(),assets:Asset[]=[],layers:Partial<Record<Side,Layers>>={};addSurfaceLights(scene);setSurfaceWarning('');
   let camera:THREE.OrthographicCamera;
   const draw=()=>{if(closed||frame||!renderer)return;frame=requestAnimationFrame(()=>{frame=0;if(!closed)renderer!.render(scene,camera)})};
-  function add(data:VoxelData,pink:boolean,order:number,withSurface=true):Asset{
+  function add(data:VoxelData,pink:boolean,order:number,withSurface=true,surfacePath?:string,stonePath?:string):Asset{
    const grid:VoxelGrid=decode(data);const [nz,ny,nx]=grid.shape_zyx as [number,number,number];
    const texture=new THREE.Data3DTexture(grid.values,nx,ny,nz);texture.format=THREE.RedFormat;texture.type=THREE.FloatType;
    texture.minFilter=texture.magFilter=THREE.NearestFilter;texture.unpackAlignment=1;texture.needsUpdate=true;
-   const palette=new THREE.DataTexture(new Uint8Array(grid.palette_rgba),256,1,THREE.RGBAFormat);palette.needsUpdate=true;
+   const palette=new THREE.DataTexture(pink?kidneyPalette():new Uint8Array(grid.palette_rgba),256,1,THREE.RGBAFormat);palette.needsUpdate=true;
    const material=voxelMaterial(grid,texture,palette,false,pink);
    material.uniforms.density!.value=pink?options.current.density:.8;
    const mesh=new THREE.Mesh(new THREE.BoxGeometry(nx,ny,nz).translate(nx/2,ny/2,nz/2),material);
    mesh.matrixAutoUpdate=false;mesh.matrix.copy(volumeMatrix(grid));mesh.renderOrder=order;scene.add(mesh);
-   const asset:Asset={mesh,material,volume:texture,palette,data:grid,color:pink?0xf0b3c4:0xdbeaf4,order:order+.5,surfaceEnabled:withSurface};assets.push(asset);return asset;
+   const asset:Asset={mesh,material,volume:texture,palette,data:grid,color:pink?0xb49ba5:0xdbeaf4,order:order+.5,surfaceEnabled:withSurface,surfacePath,stonePath};assets.push(asset);return asset;
   }
   function sync(){
    for(const kidney of result.kidneys.filter(k=>side==='both'||k.side===side)){
     const layer=layers[kidney.side];if(!layer)continue;
     const experiment=experiments.current[kidney.side];
-    if(options.current.segmented&&experiment?.status==='available'&&experiment.tissue&&!layer.experiment){layer.experiment=add(experiment.tissue,true,0)}
+    if(options.current.segmented&&experiment?.status==='available'&&experiment.tissue&&!layer.experiment){layer.experiment=add(experiment.tissue,true,0,true,`/studies/${result.study_id}/kidneys/${kidney.side}/surface?experimental=true`)}
     const enabled=options.current.segmented&&experiment?.status==='available'&&!!layer.experiment;
     if(layer.base){layer.base.mesh.visible=!enabled;layer.base.material.uniforms.density!.value=options.current.density}
     if(layer.experiment){layer.experiment.mesh.visible=!!enabled;layer.experiment.material.uniforms.density!.value=options.current.density}
@@ -68,7 +70,8 @@ export default function KidneyVoxelScene({result,selected,side,density,segmented
     const show=asset.mesh.visible&&asset.surfaceEnabled&&options.current.surface>0;
     if(show&&!asset.shell&&!asset.pending&&!asset.failed){
      asset.pending=true;
-     void voxelSurface(asset.data,asset.color,options.current.surface,asset.order).then(shell=>{
+     const request=asset.surfacePath?kidneySurface(asset.data,asset.surfacePath,options.current.surface,asset.order):stoneSurface(asset.data,asset.stonePath!,options.current.surface,asset.order);
+     void request.then(shell=>{
       if(closed){disposeSurface(shell);return}asset.pending=false;asset.shell=shell;scene.add(shell);sync();
      }).catch(()=>{if(!closed){asset.pending=false;asset.failed=true;setSurfaceWarning('Для части объектов оболочка недоступна; HU-воксели сохранены.');sync()}});
     }
@@ -98,10 +101,10 @@ export default function KidneyVoxelScene({result,selected,side,density,segmented
    observer=new ResizeObserver(resize);observer.observe(element!);resize();
    await Promise.all(kidneys.map(async k=>{
     const data=await api<Volume>(`/studies/${result.study_id}/kidneys/${k.side}/volume`,{signal:abort.signal});if(closed)return;
-    volumes.current[k.side]=data;layers[k.side]={base:data.tissue?add(data.tissue,true,0):undefined,dense:data.dense?add(data.dense,false,1,false):undefined,stones:[]};sync();
+    volumes.current[k.side]=data;layers[k.side]={base:data.tissue?add(data.tissue,true,0,true,`/studies/${result.study_id}/kidneys/${k.side}/surface`):undefined,dense:data.dense?add(data.dense,false,1,false):undefined,stones:[]};sync();
    }));
    await Promise.all(stones.map(async s=>{const data=await api<VoxelData>(`/studies/${result.study_id}/voxels/${s.id}`,{signal:abort.signal});if(closed)return;
-    const asset=add(data,false,s.id===selected?3:2);layers[s.side]?.stones.push(asset)}));
+    const asset=add(data,false,s.id===selected?3:2,true,undefined,`/studies/${result.study_id}/stone-surfaces/${s.id}`);layers[s.side]?.stones.push(asset)}));
    if(!closed){sync();setReady(true)}
   }catch(e){if(!closed)setError(String(e))}}
   const abort=new AbortController();void start();

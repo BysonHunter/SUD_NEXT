@@ -13,7 +13,7 @@ export default function VolumeScene({result,selected,stoneOnly=false}:{result:Re
  const [experiment,setExperiment]=useState({study:result.study_id,on:true});
  const segmented=experiment.study!==result.study_id||experiment.on;
  const [density,setDensity]=useState(.5),[showDense,setShowDense]=useState(true);
- const [surface,setSurface]=useState(0);
+ const [surface,setSurface]=useState(.35);
  const front=useRef(()=>{});
  if(stoneOnly){const stone=result.stones.find(s=>s.id===selected);return stone?<StoneVoxelPanel key={result.study_id+stone.id} result={result} stone={stone} layer={stone.layer}/>:<p>Выберите камень</p>}
  return <section className="volume-workspace" data-kidney-side={side}>

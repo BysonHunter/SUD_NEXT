@@ -58,24 +58,24 @@ try:
                 if time.monotonic()-started>140:raise RuntimeError('Timeout: '+stage)
                 assert not s['errors'],s
                 if stage=='open' and s.get('study'):
-                    js("window.qaMessages=0;const p=Worker.prototype.postMessage;Worker.prototype.postMessage=function(...a){window.qaMessages++;return p.apply(this,a)}")
+                    js("window.qaMessages=0;window.qaSurfaces=0;const p=Worker.prototype.postMessage;Worker.prototype.postMessage=function(...a){window.qaMessages++;return p.apply(this,a)};const f=window.fetch;window.fetch=function(...a){if(String(a[0]).includes('/stone-surfaces/'))window.qaSurfaces++;return f.apply(this,a)}")
                     click_tab(1);stage='kidney'
-                elif stage=='kidney' and s.get('ready') and s.get('status')=='right:available':
-                    assert not s['surface'] and s['messages']==0,s
-                    checks['lazy_default']=s;window.grab().save(str(output/'kidney-default.png'))
+                elif stage=='kidney' and s.get('ready') and s.get('status')=='right:available' and s.get('surface'):
+                    checks['default_shell']=s;window.grab().save(str(output/'kidney-default.png'))
                     field('Непрозрачность поверхности почек и камней',.15);stage='kidney-surface'
                 elif stage=='kidney-surface' and s.get('surface'):
-                    assert s['messages']>0 and s['camera']==checks['lazy_default']['camera'],s
+                    assert s['messages']==checks['default_shell']['messages'] and s['camera']==checks['default_shell']['camera'],s
                     checks['kidney_surface']=s;window.grab().save(str(output/'kidney-shell.png'))
                     field('Непрозрачность поверхности почек и камней',0);stage='kidney-off'
                 elif stage=='kidney-off' and not s.get('surface'):
                     assert s['messages']==checks['kidney_surface']['messages'],s
                     click_tab(2);stage='stone'
-                elif stage=='stone' and s.get('stoneReady'):
-                    assert s['mode']=='compare' and len(json.loads(s['stoneCamera']))==2 and not s['stoneSurface'],s
+                elif stage=='stone' and s.get('stoneReady') and s.get('stoneSurface'):
+                    assert s['mode']=='compare' and len(json.loads(s['stoneCamera']))==2,s
                     checks['comparison']=s;window.grab().save(str(output/'stone-comparison.png'))
                     field('Непрозрачность поверхности камня',.15);stage='stone-shell'
                 elif stage=='stone-shell' and s.get('stoneSurface'):
+                    assert s['surfaceRequests']==checks['comparison']['surfaceRequests'],s
                     checks['stone_shell']=s
                     field('Режим 3D камня','single');stage='single'
                 elif stage=='single' and s.get('mode')=='single':
@@ -83,6 +83,7 @@ try:
                     js("document.querySelector('[aria-label=\"Срез 15%\"]').click()");stage='cut'
                 elif stage=='cut' and s.get('cut') and s.get('stoneSurface'):
                     assert s['messages']==checks['stone_shell']['messages'],s
+                    assert s['surfaceRequests']==checks['stone_shell']['surfaceRequests'],s
                     checks['cached_cut']=s;window.grab().save(str(output/'stone-single-cut.png'))
                     field('Непрозрачность поверхности камня',0);stage='off'
                 elif stage=='off' and not s.get('stoneSurface'):
@@ -120,7 +121,7 @@ try:
              status:document.querySelector('.kidney-status')?.dataset.segmentationState,camera:k?.dataset.camera,
              surface:k?.dataset.surfaceOverlay==='true',stoneSurface:v?.dataset.surfaceOverlay==='true',
              stoneReady:v?.dataset.voxelReady==='true',stoneCamera:v?.dataset.cameras,mode:v?.dataset.viewMode,
-             cut:document.querySelector('[aria-label=\"Срез 15%\"]')?.checked,theme:document.documentElement.dataset.theme,messages:window.qaMessages||0,
+             cut:document.querySelector('[aria-label=\"Срез 15%\"]')?.checked,theme:document.documentElement.dataset.theme,messages:window.qaMessages||0,surfaceRequests:window.qaSurfaces||0,
              login:!!document.querySelector('.account-card'),planes:document.querySelectorAll('.plane').length,layout:document.querySelector('.viewer-grid')?.className.split(' ').pop(),
              planeRects:[...document.querySelectorAll('.plane')].map(e=>e.getBoundingClientRect().toJSON()),
              errors:[...document.querySelectorAll('[role=alert],.error-banner')].map(e=>e.textContent)})})()""",inspect)
@@ -136,5 +137,13 @@ finally:
     from sudnext.viewer import volume_for
     if volume_for.cache_info().currsize:
         volume_for(fixture.identity)[1]._mmap.close()
-    fixture.tearDown()
-print('Clinical Qt: lazy worker, cached shells, both 3D modes, cut, layouts and themes: PASS')
+    # Windows may release an mmap handle shortly after the test server exits.
+    # Retry only cleanup of this fixture's own TemporaryDirectory.
+    for cleanup_attempt in range(10):
+        try:
+            fixture.tearDown();break
+        except (PermissionError,NotADirectoryError):
+            if cleanup_attempt==9:raise
+            import gc
+            gc.collect();time.sleep(.2)
+print('Clinical Qt: cached smooth surfaces, both 3D modes, cut, layouts and themes: PASS')

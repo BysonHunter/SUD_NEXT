@@ -295,10 +295,28 @@ def kidney_volume(identity:str,side:str,experimental:bool=False):
     except KeyError:raise HTTPException(404,'Почка не найдена')
 
 
+@app.get('/api/studies/{identity}/kidneys/{side}/surface')
+def kidney_surface(identity:str,side:str,experimental:bool=False):
+    require_result(identity)
+    from .segmentation.surface import kidney_surface_for
+    try:return kidney_surface_for(identity,side,experimental)
+    except KeyError:raise HTTPException(404,'Почка не найдена')
+    except ValueError as exc:raise HTTPException(422,str(exc)) from exc
+
+
 @app.get('/api/studies/{identity}/voxels/{stone_id}')
 def stone_voxels(identity:str,stone_id:str):
     require_result(identity)
     try:return voxels_for(identity,stone_id)
+    except KeyError:raise HTTPException(404,'Камень не найден')
+    except ValueError as exc:raise HTTPException(422,str(exc)) from exc
+
+
+@app.get('/api/studies/{identity}/stone-surfaces/{stone_id}')
+def stone_surface(identity:str,stone_id:str,cut:bool=False):
+    require_result(identity)
+    from .stone_surface import stone_surface_for
+    try:return stone_surface_for(identity,stone_id,cut)
     except KeyError:raise HTTPException(404,'Камень не найден')
     except ValueError as exc:raise HTTPException(422,str(exc)) from exc
 
