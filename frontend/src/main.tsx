@@ -1,6 +1,8 @@
 import {StrictMode,Suspense,lazy,useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {api,post} from './api';
+import {uploadArchive} from './chunkedUpload';
+import PendingUploads from './PendingUploads';
 import type {Study,ReviewStatus,Stone} from './types';
 import PlaneView from './PlaneView';
 import ReanalysisDialog,{AnalysisVersions} from './ReanalysisDialog';
@@ -23,6 +25,8 @@ const states={uploading:'Загрузка',queued:'В очереди',running:'�
 const sides={right:'Правая почка',left:'Левая почка'};
 function App({user,logout}:{user:Account;logout:()=>Promise<void>}){
  const [accountPanel,setAccountPanel]=useState(false);
+ const [archiveView,setArchiveView]=useState(false);
+ const isArchived=(s:Study)=>!!(s.archived_at||s.removed_at||s.state==='archived');
  const [repeat,setRepeat]=useState<Pick<Study,'id'|'name'>|null>(null);
  const [studies,setStudies]=useState<Study[]>([]);const [identity,setIdentity]=useState('');const [study,setStudy]=useState<Study|null>(null);
  const [error,setError]=useState('');const [theme,setTheme]=useState(()=>localStorage.getItem('sudnext.theme')==='dark'?'dark':'light');
@@ -30,7 +34,7 @@ function App({user,logout}:{user:Account;logout:()=>Promise<void>}){
  const [planeLayout,setPlaneLayout]=useState(()=>localStorage.getItem('sudnext.planeLayout')==='stacked'?'stacked':'side');
  useEffect(()=>{localStorage.setItem('sudnext.planeLayout',planeLayout)},[planeLayout]);
  const [view,setView]=useState<'slices'|'3d'|'stone'>('slices');const [center,setCenter]=useState(40);const [width,setWidth]=useState(400);
- useEffect(()=>{const opened=(event:Event)=>{setIdentity((event as CustomEvent<string>).detail);setError('');setView('slices')};window.addEventListener('sudnext:study',opened);return()=>window.removeEventListener('sudnext:study',opened)},[]);
+ useEffect(()=>{const opened=(event:Event)=>{setArchiveView(false);setIdentity((event as CustomEvent<string>).detail);setError('');setView('slices')};window.addEventListener('sudnext:study',opened);return()=>window.removeEventListener('sudnext:study',opened)},[]);
  const [laser,setLaser]=useState(false);
  const [voxel,setVoxel]=useState<{hu:number;lps_mm:number[]}|null>(null);const [upload,setUpload]=useState<number|null>(null);const [busy,setBusy]=useState(false);
  const input=useRef<HTMLInputElement>(null);const previous=useRef('');
@@ -39,30 +43,57 @@ function App({user,logout}:{user:Account;logout:()=>Promise<void>}){
   void api<{theme:string;managed:boolean}>('/preferences').then(value=>{if(value.managed&&(value.theme==='light'||value.theme==='dark'))setTheme(value.theme)}).catch(()=>{});
   return()=>window.removeEventListener('sudnext:preferences',changed)},[]);
  useEffect(()=>{document.documentElement.dataset.theme=theme;localStorage.setItem('sudnext.theme',theme)},[theme]);
- useEffect(()=>{let active=true;async function refresh(){try{const values=await api<Study[]>('/studies');if(active){setStudies(values);if(!identity&&values.length)setIdentity((values.find(s=>!s.archived_at)?.id||''))}}catch(e){if(active)setError(String(e))}}void refresh();const timer=setInterval(()=>void refresh(),1800);return()=>{active=false;clearInterval(timer)}},[identity]);
+ useEffect(()=>{let active=true;async function refresh(){try{const values=await api<Study[]>('/studies?include_archived=true');if(active){setStudies(values);if(identity&&!values.some(s=>s.id===identity)){setIdentity('');setStudy(null);previous.current=''}else if(!identity&&values.length&&!archiveView)setIdentity((values.find(s=>!isArchived(s)&&!s.deletion_pending)?.id||''))}}catch(e){if(active)setError(String(e))}}void refresh();const timer=setInterval(()=>void refresh(),1800);return()=>{active=false;clearInterval(timer)}},[identity,archiveView]);
  useEffect(()=>{if(!identity)return;let active=true;async function refresh(){try{const value=await api<Study>(`/studies/${identity}`);if(active){setStudy(value);if(value.result&&previous.current!==identity){previous.current=identity;const first=value.result.stones[0];setSelected(first?.id||'');setXYZ(first?.center_xyz||[Math.floor(value.result.shape_zyx[2]!/2),Math.floor(value.result.shape_zyx[1]!/2),Math.floor(value.result.shape_zyx[0]!/2)]);setCenter(value.window?.center||40);setWidth(value.window?.width||400)}}}catch(e){if(active)setError(String(e))}}setStudy(null);void refresh();const timer=setInterval(()=>void refresh(),1600);return()=>{active=false;clearInterval(timer)}},[identity]);
  useEffect(()=>{if(!study?.result)return;const abort=new AbortController();void api<{hu:number;lps_mm:number[]}>(`/studies/${identity}/voxel?x=${xyz[0]}&y=${xyz[1]}&z=${xyz[2]}`,{signal:abort.signal}).then(setVoxel).catch(()=>{});return()=>abort.abort()},[identity,xyz,!!study?.result]);
  async function refreshStudy(){setStudy(await api<Study>(`/studies/${identity}`))}
  async function review(status:ReviewStatus){if(!study||!selected||busy)return;setBusy(true);try{await post(`/studies/${identity}/reviews`,{stone_id:selected,status,revision:study.revision});await refreshStudy()}catch(e){setError(String(e))}finally{setBusy(false)}}
  function choose(stone:Stone){setSelected(stone.id);setXYZ(stone.center_xyz)}
- function uploadFile(file:File){setError('');setUpload(0);const xhr=new XMLHttpRequest();xhr.open('POST','/api/studies');xhr.setRequestHeader('X-Filename',encodeURIComponent(file.name));xhr.setRequestHeader('Content-Type','application/zip');xhr.upload.onprogress=e=>{if(e.lengthComputable)setUpload(Math.round(100*e.loaded/e.total))};xhr.onerror=()=>{setUpload(null);setError('Не удалось загрузить архив')};xhr.onload=()=>{setUpload(null);if(xhr.status===202){const value=JSON.parse(xhr.responseText) as {id:string};setIdentity(value.id)}else {try{setError(String(JSON.parse(xhr.responseText).detail))}catch{setError('Ошибка загрузки')}}};xhr.send(file)}
- async function removeStudy(){
-  if(!study||!window.confirm(user.admin?'Архивировать исследование?':'Удалить исследование из своего списка?'))return;
-  try{await api('/studies/'+study.id,{method:'DELETE'});setIdentity('');setStudy(null);previous.current=''}catch(e){setError(String(e))}
+ const uploadControl=useRef<AbortController|null>(null);
+ async function uploadFile(file:File){if(uploadControl.current)return;const controller=new AbortController();uploadControl.current=controller;setError('');setUpload(0);
+  try{const value=await uploadArchive(file,user.username,setUpload,controller.signal);setArchiveView(false);setIdentity(value.id)}catch(e){setError(controller.signal.aborted?'Загрузка приостановлена. Выберите тот же архив для продолжения.':`${String(e)}. Для продолжения выберите тот же архив.`)}finally{uploadControl.current=null;setUpload(null)}}
+ useEffect(()=>()=>uploadControl.current?.abort(),[]);
+ async function studyAction(s:Study,action:'archive'|'restore'|'permanent'){
+  if(action==='permanent'&&!window.confirm('Безвозвратно удалить исследование, исходный ZIP и результаты?'))return;
+  if(action==='archive'&&!window.confirm('Переместить исследование в архив? Результаты сохранятся.'))return;
+  try{
+   if(action==='permanent')await api(`/studies/${s.id}/permanent`,{method:'DELETE',headers:{'X-Confirm-Delete':s.id}});
+   else await post(`/studies/${s.id}/${action}`,{});
+   setStudies(await api<Study[]>('/studies?include_archived=true'));
+   if(s.id===identity){setIdentity('');setStudy(null);previous.current=''}
+   if(action==='restore')setArchiveView(false);
+   if(action==='archive')setArchiveView(true);
+  }catch(e){setError(String(e))}
  }
- function openStudy(id:string){if(id!==identity){setStudy(null);setSelected('');setIdentity(id)}setView('slices');setLaser(false);setError('')}
+ function openStudy(id:string){const entry=studies.find(s=>s.id===id);if(entry)setArchiveView(isArchived(entry));if(id!==identity){setStudy(null);setSelected('');setIdentity(id)}setView('slices');setLaser(false);setError('')}
+ const visibleStudies=studies.filter(s=>isArchived(s)===archiveView);
  const result=study?.result;const stone=result?.stones.find(s=>s.id===selected);const status=study?.decisions?.[selected]||'unreviewed';
  return <div className="app-shell" data-study-id={result?identity:''}>
   <aside className="sidebar"><Brand/>
    <div className="sidebar-section">РАБОЧЕЕ ПРОСТРАНСТВО</div><button className="upload-button" onClick={()=>input.current?.click()} disabled={upload!==null}><span>＋</span>{upload!==null?`Загрузка ${upload}%`:'Загрузить исследование'}</button>
+   {upload!==null&&<div className="upload-status"><progress max={100} value={upload}/><small>{upload===99?'Проверка и сборка архива…':`Подтверждено сервером: ${upload}%`}</small><button onClick={()=>uploadControl.current?.abort()}>Приостановить</button></div>}
+   <PendingUploads active={upload!==null} onError={setError}/>
    <input ref={input} type="file" accept=".zip" hidden onChange={e=>{const file=e.target.files?.[0];if(file)uploadFile(file);e.target.value=''}}/>
-   <div className="study-list-head"><span>Исследования</span><span>{studies.length}</span></div><nav className="study-list">{studies.map((s,i)=>s.archived_at?<div key={s.id} className="study-item"><span><strong>{s.name}</strong><small>Архив · {s.owner||'локально'}</small><span className="study-actions"><a href={'/api/studies/'+s.id+'/archive'}>ZIP</a><button onClick={()=>setRepeat({id:s.id,name:s.name})}>Обработать</button></span></span></div>:<button key={s.id} className={'study-item '+(identity===s.id?'active':'')} onClick={()=>{setIdentity(s.id);setView('slices');setError('')}}><span className="study-number">{String(studies.length-i).padStart(2,'0')}</span><span><strong>{s.id===study?.id&&result?'Пациент '+result.patient_id:s.name}</strong><small><i className={'state-dot '+s.state}/>{s.removed_at?'Удалено пользователем':states[s.state]}{user.admin&&s.owner?' · '+s.owner:''}{(s.analysis_version||1)>1?' · версия '+s.analysis_version:''}</small></span></button>)}</nav>
+   <div className="study-list-head"><span>Исследования</span><span>{visibleStudies.length}</span></div>
+   <div className="segmented study-tabs" aria-label="Раздел исследований">{[false,true].map(archived=><button key={String(archived)} className={archiveView===archived?'selected':''} aria-pressed={archiveView===archived} onClick={()=>{setArchiveView(archived);setIdentity('');setStudy(null);previous.current=''}}>{archived?'Архив':'Текущие'} · {studies.filter(s=>isArchived(s)===archived).length}</button>)}</div>
+   <nav className="study-list">{visibleStudies.map((s,i)=>{
+    const terminal=['complete','failed','cancelled','archived'].includes(s.state),legacy=s.state==='archived';
+    return <div key={s.id} className={'study-record '+(identity===s.id?'active':'')}>
+     <button className="study-item" disabled={legacy||!!s.deletion_pending} onClick={()=>openStudy(s.id)}><span className="study-number">{String(visibleStudies.length-i).padStart(2,'0')}</span><span><strong>{s.name}</strong><small>{s.deletion_pending?'Удаление не завершено':s.removed_at?'Удалено пользователем':legacy?'Архив без результатов':states[s.state]}{user.admin&&s.owner?' · '+s.owner:''}{(s.analysis_version||1)>1?' · версия '+s.analysis_version:''}</small></span></button>
+     <div className="study-actions study-record-actions">
+      {!s.deletion_pending&&s.state!=='uploading'&&<a href={'/api/studies/'+s.id+'/archive'} title="Скачать сохранённый ZIP">↓ ZIP</a>}
+      {!s.deletion_pending&&s.state==='complete'&&<a href={'/api/studies/'+s.id+'/report.pdf'}>PDF</a>}
+      {!s.deletion_pending&&legacy&&<button onClick={()=>setRepeat({id:s.id,name:s.name})}>Обработать</button>}
+      {!s.deletion_pending&&terminal&&!legacy&&<button onClick={()=>void studyAction(s,isArchived(s)?'restore':'archive')}>{isArchived(s)?'Вернуть':'В архив'}</button>}
+      {!!user.admin&&terminal&&<button className="danger-action" onClick={()=>void studyAction(s,'permanent')} title="Удалить окончательно">Удалить</button>}
+     </div>
+    </div>})}{!visibleStudies.length&&<p className="notice">{archiveView?'Архив пуст':'Нет текущих исследований'}</p>}</nav>
    <div className="sidebar-bottom"><button className="theme-button" onClick={()=>setAccountPanel(true)}>{user.username} · аккаунт</button><button className="theme-button" onClick={()=>void logout().catch(e=>setError(String(e)))}>Выйти</button><div className="local-badge"><i className="dot"/>Локальное хранилище<small>Данные остаются на этом компьютере</small></div><button className="theme-button" onClick={()=>setTheme(theme==='dark'?'light':'dark')}>{theme==='dark'?'☼ Светлая тема':'☾ Тёмная тема'}</button><div className="version">SUD Next / 0.1 · Исследовательская версия</div></div>
   </aside>
-  <main><header className="topbar"><div><span className="eyebrow">АНАЛИЗ КТ / ЛОКАЛЬНО</span><h1>{result?'Исследование '+result.patient_id:'Исследования'}</h1></div><div className="top-actions"><span className="engine-pill"><i className="dot"/>YOLO26 · LPS</span>{study&&['complete','failed','cancelled'].includes(study.state)&&<button onClick={()=>void removeStudy()}>{user.admin?'Архивировать':'Удалить'}</button>}{study&&['queued','running'].includes(study.state)&&<button onClick={()=>void post('/studies/'+study.id+'/cancel',{}).then(refreshStudy).catch(e=>setError(String(e)))}>Отменить обработку</button>}{study&&['complete','failed','cancelled'].includes(study.state)&&<button data-reanalysis-action onClick={()=>setRepeat({id:study.id,name:study.name})}>↻ Повторить анализ</button>}{result&&<a className="primary" href={`/api/studies/${identity}/report.pdf`}>↓ Отчёт PDF</a>}</div></header>
+  <main><header className="topbar"><div><span className="eyebrow">АНАЛИЗ КТ / ЛОКАЛЬНО</span><h1>{result?'Исследование '+result.patient_id:'Исследования'}</h1></div><div className="top-actions"><span className="engine-pill"><i className="dot"/>YOLO26 · LPS</span>{study&&['complete','failed','cancelled'].includes(study.state)&&<button onClick={()=>void studyAction(study,isArchived(study)?'restore':'archive')}>{isArchived(study)?'Восстановить':'Архивировать'}</button>}{study&&['queued','running','awaiting_series'].includes(study.state)&&<button onClick={()=>void post('/studies/'+study.id+'/cancel',{}).then(refreshStudy).catch(e=>setError(String(e)))}>Отменить обработку</button>}{study&&['complete','failed','cancelled'].includes(study.state)&&<button data-reanalysis-action onClick={()=>setRepeat({id:study.id,name:study.name})}>↻ Повторить анализ</button>}{result&&<a className="primary" href={`/api/studies/${identity}/report.pdf`}>↓ Отчёт PDF</a>}</div></header>
    {error&&<div className="error-banner" role="alert">{error}<button onClick={()=>setError('')}>×</button></div>}
    {study&&<AnalysisVersions study={study} studies={studies} onSelect={openStudy}/>}
-   {!study&&<div className="welcome"><div className="welcome-orbit">✧</div><span className="eyebrow">НОВОЕ ИССЛЕДОВАНИЕ</span><h2>От снимка — к проверяемому результату</h2><p>Загрузите ZIP-архив с DICOM. Система построит объём в координатах пациента, найдёт почки и камни и рассчитает физические параметры.</p><button className="primary" onClick={()=>input.current?.click()}>＋ Выбрать DICOM-архив</button><div className="welcome-steps"><span>01 <b>Импорт DICOM</b></span><span>02 <b>Обнаружение и измерения</b></span><span>03 <b>Проверка и отчёт</b></span></div></div>}
+   {!study&&(archiveView?<div className="welcome"><div className="welcome-orbit">▤</div><span className="eyebrow">АРХИВ ИССЛЕДОВАНИЙ</span><h2>Сохранённые анализы</h2><p>Выберите исследование слева, чтобы посмотреть результаты, скачать ZIP или PDF, либо вернуть его в текущие.</p></div>:<div className="welcome"><div className="welcome-orbit">✧</div><span className="eyebrow">НОВОЕ ИССЛЕДОВАНИЕ</span><h2>От снимка — к проверяемому результату</h2><p>Загрузите ZIP-архив с DICOM. Система построит объём в координатах пациента, найдёт почки и камни и рассчитает физические параметры.</p><button className="primary" disabled={upload!==null} onClick={()=>input.current?.click()}>＋ Выбрать DICOM-архив</button><div className="welcome-steps"><span>01 <b>Импорт DICOM</b></span><span>02 <b>Обнаружение и измерения</b></span><span>03 <b>Проверка и отчёт</b></span></div></div>)}
    {study?.state==='awaiting_series'&&<SeriesSelection identity={identity} onSelected={()=>void refreshStudy()} onError={setError}/>}
    {study&&!result&&<div className="processing"><div className="welcome-orbit">{study.state==='failed'?'!':'◌'}</div><span className="eyebrow">{states[study.state]}</span><h2>{study.progress?.stage||'Исследование принято'}</h2><p>{study.error||'Каждое исследование обрабатывается в отдельном процессе.'}</p><progress max="100" value={study.progress?.percent||0}/><span>{study.progress?.percent||0}%</span>{study.state==='failed'&&<a href={`/api/studies/${identity}/log`} target="_blank" rel="noreferrer">Открыть журнал обработки ↗</a>}</div>}
    {result&&study&&<>
@@ -80,7 +111,7 @@ function App({user,logout}:{user:Account;logout:()=>Promise<void>}){
     </aside></div>
    </>}
   </main>{accountPanel&&<AccountPanel user={user} logout={logout} close={()=>setAccountPanel(false)}/>}
-  {repeat&&<ReanalysisDialog key={repeat.id} study={repeat} onClose={()=>setRepeat(null)} onCreated={id=>{setRepeat(null);openStudy(id);void api<Study[]>('/studies').then(setStudies).catch(e=>setError(String(e)))}}/>}
+  {repeat&&<ReanalysisDialog key={repeat.id} study={repeat} onClose={()=>setRepeat(null)} onCreated={id=>{setRepeat(null);setArchiveView(false);openStudy(id);void api<Study[]>('/studies?include_archived=true').then(setStudies).catch(e=>setError(String(e)))}}/>}
   {laser&&selected&&<LaserTable identity={identity} stone={selected} onClose={()=>setLaser(false)}/>}
  </div>;
 }

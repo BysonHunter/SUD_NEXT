@@ -3,7 +3,7 @@ import type {FormEvent,ReactNode} from 'react';
 import {api,post} from './api';
 import Brand from './Brand';
 
-export interface Account {username:string;admin:boolean;email?:string;disabled?:boolean;reset_required?:boolean;study_count?:number;local_profile?:boolean}
+export interface Account {username:string;admin:boolean;email?:string;disabled?:boolean;reset_required?:boolean;study_count?:number;deletion_pending?:number;local_profile?:boolean}
 const resetToken=new URLSearchParams(location.hash.slice(1)).get('reset');
 if(resetToken) history.replaceState(null,'',location.pathname+location.search);
 
@@ -98,10 +98,11 @@ export function AccountPanel({user,logout,close}:{user:Account;logout:()=>Promis
     <label>Пароль<input type="password" name="password" minLength={12} maxLength={128} required autoComplete="new-password"/></label><button>Создать пользователя</button>
    </form>
    {users.map(u=><div key={u.username} className="account-user">
-    <strong>{u.username}</strong><span>{u.email||'Email не задан'} · исследований: {u.study_count||0}{u.disabled?' · отключён':''}{u.reset_required?' · требуется новый пароль':''}</span>
+    <strong>{u.username}</strong><span>{u.email||'Email не задан'} · исследований: {u.study_count||0}{u.deletion_pending?' · удаление не завершено':u.disabled?' · отключён':''}{u.reset_required?' · требуется новый пароль':''}</span>
     <button onClick={()=>{const email=window.prompt('Новый email',u.email||'');if(email)void action(()=>api(address(u.username)+'/email',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({email})}))}}>Изменить email</button>
     {!u.admin&&!u.disabled&&<><button onClick={()=>void action(async()=>{const data=await post<{reset_path:string}>(address(u.username)+'/reset-password',{});setLink(location.origin+data.reset_path)})}>Сбросить пароль</button>
-    <button onClick={()=>{if(window.confirm('Отключить аккаунт '+u.username+'?'))void action(()=>api(address(u.username),{method:'DELETE'}))}}>Отключить</button></>}
+    </>}
+    {!u.admin&&<button className="danger-action" onClick={()=>{if(window.prompt('Безвозвратно удалить аккаунт и все его исследования, ZIP, отчёты и незавершённые загрузки? Введите логин для подтверждения:')===u.username)void action(()=>api(address(u.username),{method:'DELETE',headers:{'X-Confirm-Delete':u.username}}))}}>Удалить полностью</button>}
    </div>)}
   </>}
   {link&&<label>Одноразовая ссылка<input readOnly value={link} onFocus={e=>e.target.select()}/></label>}

@@ -45,7 +45,7 @@ try:
         app=QApplication(sys.argv[:1]);window=Window(url,output/'profile',
             'sudnext_session='+fixture.client.cookies.get('sudnext_session'));window.showMaximized()
         def js(code,callback=lambda _:None):window.page.runJavaScript(code,callback)
-        def click_tab(index):js(f"document.querySelectorAll('.segmented button')[{index}].click()")
+        def click_tab(index):js(f"document.querySelectorAll('.viewer-toolbar .segmented button')[{index}].click()")
         def field(label,value):
             code="""(()=>{const f=[...document.querySelectorAll('[aria-label]')].find(e=>e.getAttribute('aria-label')===__LABEL__);
             Object.getOwnPropertyDescriptor(f instanceof HTMLSelectElement?HTMLSelectElement.prototype:HTMLInputElement.prototype,'value').set.call(f,__VALUE__);
@@ -101,6 +101,18 @@ try:
                     stage='dark-shot'
                 elif stage=='dark-shot' and s['theme']=='dark':
                     checks['dark']=s;window.grab().save(str(output/'slices-dark.png'))
+                    js("window.confirm=()=>true;[...document.querySelectorAll('.top-actions button')].find(x=>x.textContent==='Архивировать').click()")
+                    stage='archive'
+                elif stage=='archive' and s.get('archiveView') and s.get('records')==1:
+                    assert s['zipDownload'],s
+                    checks['archive']=s;window.grab().save(str(output/'archive.png'))
+                    js("document.querySelector('.study-record .study-item').click()");stage='archive-open'
+                elif stage=='archive-open' and s.get('study') and s.get('planes')==3:
+                    checks['archive_result']=s
+                    js("[...document.querySelectorAll('.top-actions button')].find(x=>x.textContent==='Восстановить').click()")
+                    stage='restore'
+                elif stage=='restore' and not s.get('archiveView') and s.get('records')==1:
+                    checks['restored']=s
                     js("[...document.querySelectorAll('.theme-button')].find(x=>x.textContent==='Выйти').click()");stage='login'
                 elif stage=='login' and s.get('login'):
                     checks['login']=s;window.grab().save(str(output/'login-dark.png'))
@@ -123,6 +135,8 @@ try:
              stoneReady:v?.dataset.voxelReady==='true',stoneCamera:v?.dataset.cameras,mode:v?.dataset.viewMode,
              cut:document.querySelector('[aria-label=\"Срез 15%\"]')?.checked,theme:document.documentElement.dataset.theme,messages:window.qaMessages||0,surfaceRequests:window.qaSurfaces||0,
              login:!!document.querySelector('.account-card'),planes:document.querySelectorAll('.plane').length,layout:document.querySelector('.viewer-grid')?.className.split(' ').pop(),
+             archiveView:document.querySelector('.study-tabs .selected')?.textContent.includes('Архив'),records:document.querySelectorAll('.study-record').length,
+             zipDownload:!!document.querySelector('.study-record a[href$=\"/archive\"]'),
              planeRects:[...document.querySelectorAll('.plane')].map(e=>e.getBoundingClientRect().toJSON()),
              errors:[...document.querySelectorAll('[role=alert],.error-banner')].map(e=>e.textContent)})})()""",inspect)
         timer=QTimer(window);timer.timeout.connect(poll);timer.start(800)

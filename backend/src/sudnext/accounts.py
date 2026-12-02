@@ -35,6 +35,8 @@ def initialize():
         db.execute("""CREATE TABLE IF NOT EXISTS account_attempts (
             key TEXT PRIMARY KEY, since REAL NOT NULL, count INTEGER NOT NULL)""")
         account_columns = {row['name'] for row in db.execute('PRAGMA table_info(accounts)')}
+        if 'deletion_pending' not in account_columns:
+            db.execute('ALTER TABLE accounts ADD COLUMN deletion_pending INTEGER NOT NULL DEFAULT 0')
         if 'reset_required' not in account_columns:
             db.execute('ALTER TABLE accounts ADD COLUMN reset_required INTEGER NOT NULL DEFAULT 0')
         columns = {row["name"] for row in db.execute("PRAGMA table_info(studies)")}
@@ -259,7 +261,7 @@ def reset(request: Request,body: Reset):
 def users(request: Request):
     require_admin(request)
     with storage.database() as db:
-        return [dict(row) for row in db.execute("""SELECT a.username,a.email,a.admin,a.disabled,a.reset_required,
+        return [dict(row) for row in db.execute("""SELECT a.username,a.email,a.admin,a.disabled,a.reset_required,a.deletion_pending,
             (SELECT count(*) FROM studies s WHERE s.owner=a.username) AS study_count
             FROM accounts a ORDER BY a.username""")]
 
@@ -299,14 +301,12 @@ def admin_reset(request: Request,username: str):
 
 
 @router.delete("/admin/users/{username}")
-def disable_user(request: Request,username: str):
+def permanently_delete_user(request: Request,username: str):
     require_admin(request)
-    with storage.database() as db:
-        if not db.execute("UPDATE accounts SET disabled=1 WHERE username=? AND admin=0", (username,)).rowcount:
-            raise HTTPException(404,"Пользователь не найден.")
-        db.execute("DELETE FROM account_sessions WHERE username=?", (username,))
-        db.execute("DELETE FROM account_resets WHERE username=?", (username,))
-    return {"ok":True}
+    if request.headers.get('x-confirm-delete') != username:
+        raise HTTPException(400,'Подтвердите полное удаление: укажите логин в X-Confirm-Delete.')
+    from .lifecycle import delete_user
+    return delete_user(username)
 
 
 @router.post('/desktop/session')

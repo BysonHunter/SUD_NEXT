@@ -59,7 +59,7 @@ class APITests(unittest.TestCase):
             own, _ = storage.create_study('Owned fixture',state='complete',owner='other')
             self.assertEqual(other.delete('/api/studies/'+own).status_code,200)
             self.assertEqual(other.get('/api/studies').json(),[])
-            self.assertIsNotNone(storage.get_study(own)['removed_at'])
+            self.assertIsNotNone(storage.get_study(own)['archived_at'])
         finally:
             other.close()
 
@@ -92,14 +92,15 @@ class APITests(unittest.TestCase):
             self.assertIn('username',other.post('/api/login',json=dict(username='other',password='replacement-fixture-password')).json())
         finally:other.close()
 
-    def test_duplicate_login_email_and_account_deletion_keep_studies(self):
+    def test_duplicate_login_email_and_account_deletion_removes_studies(self):
         payload=dict(username='other',email='other@example.org',password='other-fixture-password',consent=True)
         self.assertEqual(self.client.post('/api/admin/users',json=payload).status_code,201)
         self.assertEqual(self.client.post('/api/register',json=payload).status_code,409)
         own,_=storage.create_study('Owned',state='complete',owner='other')
         self.assertEqual(self.client.get('/api/admin/users').json()[1]['study_count'],1)
-        self.assertEqual(self.client.delete('/api/admin/users/other').status_code,200)
-        self.assertEqual(storage.get_study(own)['owner'],'other')
+        self.assertEqual(self.client.delete('/api/admin/users/other').status_code,400)
+        self.assertEqual(self.client.delete('/api/admin/users/other',headers={'X-Confirm-Delete':'other'}).status_code,200)
+        with self.assertRaises(KeyError):storage.get_study(own)
         self.assertEqual(self.client.get('/api/studies').status_code,200)
 
     def test_email_reset_uses_configured_url_and_revokes_old_password(self):
@@ -112,13 +113,13 @@ class APITests(unittest.TestCase):
                 self.assertIn('http://127.0.0.1:8093/#reset=',message.get_content())
                 self.assertNotIn('other-fixture-password',message.get_content())
 
-    def test_admin_retains_zip_purges_all_derived_paths_and_reprocesses(self):
+    def test_admin_archives_without_purging_derived_paths_and_reprocesses(self):
         root=storage.study_dir(self.identity)
         with zipfile.ZipFile(root/'input.zip','w') as archive:archive.writestr('DICOMDIR',b'fixture')
         expected=(root/'input.zip').read_bytes()
         (root/'unusual_import_folder').mkdir()
         self.assertEqual(self.client.delete(self.base).status_code,200)
-        self.assertFalse(root.exists())
+        self.assertTrue(root.exists())
         self.assertIsNotNone(storage.get_study(self.identity)['archived_at'])
         self.assertEqual(self.client.get(self.base+'/archive').content,expected)
         plan=self.client.get(self.base+'/reprocess').json()
@@ -129,6 +130,7 @@ class APITests(unittest.TestCase):
     def test_prepared_study_without_original_archive_is_preserved(self):
         self.assertEqual(self.client.delete(self.base).status_code,200)
         from sudnext.archiving import archive_path
+        self.assertEqual(self.client.get(self.base+'/archive').status_code,200)
         with zipfile.ZipFile(archive_path(self.identity)) as archive:
             self.assertIn('sudnext-export.json',archive.namelist())
             self.assertIn('prepared/volume/hu.npy',archive.namelist())
