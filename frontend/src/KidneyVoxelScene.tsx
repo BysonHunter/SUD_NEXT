@@ -6,21 +6,25 @@ import {api} from './api';
 import type {Result,Side} from './types';
 import {decode,volumeMatrix,voxelMaterial} from './stoneVoxels';
 import type {VoxelData,VoxelGrid} from './stoneVoxels';
+import {voxelSurface,addSurfaceLights,disposeSurface} from './voxelSurface';
+import type {SurfaceMesh} from './voxelSurface';
 
 type Volume={status:'disabled'|'available'|'rejected'|'failed';warnings:string[];tissue:VoxelData|null;dense:VoxelData|null};
-type Asset={mesh:THREE.Mesh;material:THREE.RawShaderMaterial;volume:THREE.Data3DTexture;palette:THREE.DataTexture};
+type Asset={shell?:SurfaceMesh;pending?:boolean;failed?:boolean;data:VoxelGrid;color:number;order:number;surfaceEnabled:boolean;mesh:THREE.Mesh;material:THREE.RawShaderMaterial;volume:THREE.Data3DTexture;palette:THREE.DataTexture};
 type Layers={base?:Asset|undefined;experiment?:Asset|undefined;dense?:Asset|undefined;stones:Asset[]};
 const sides={right:'Правая почка',left:'Левая почка'};
 
-export default function KidneyVoxelScene({result,selected,side,density,segmented,showDense,front}:{
- result:Result;selected:string;side:Side|'both';density:number;segmented:boolean;showDense:boolean;front:MutableRefObject<()=>void>
+export default function KidneyVoxelScene({result,selected,side,density,segmented,showDense,surface,front}:{
+ result:Result;selected:string;side:Side|'both';density:number;segmented:boolean;showDense:boolean;surface:number;front:MutableRefObject<()=>void>
 }){
  const host=useRef<HTMLDivElement>(null),update=useRef(()=>{});
- const options=useRef({density,segmented,showDense});options.current={density,segmented,showDense};
+ const options=useRef({density,segmented,showDense,surface});options.current={density,segmented,showDense,surface};
  const volumes=useRef<Partial<Record<Side,Volume>>>({}),experiments=useRef<Partial<Record<Side,Volume>>>({});
+ const [surfaceWarning,setSurfaceWarning]=useState('');
+ const [surfacesReady,setSurfacesReady]=useState(false),[surfaceLoading,setSurfaceLoading]=useState(false);
  const [ready,setReady]=useState(false),[error,setError]=useState(''),[attempt,setAttempt]=useState(0);
  const [status,setStatus]=useState<Partial<Record<Side,Volume|{status:'loading';warnings:string[]}>>>({});
- useEffect(()=>update.current(),[density,segmented,showDense]);
+ useEffect(()=>update.current(),[density,segmented,showDense,surface]);
  useEffect(()=>{
   if(!segmented)return;
   const abort=new AbortController();
@@ -36,10 +40,10 @@ export default function KidneyVoxelScene({result,selected,side,density,segmented
  useEffect(()=>{
   const element=host.current;if(!element)return;
   let closed=false,frame=0,renderer:THREE.WebGLRenderer|undefined,controls:OrbitControls|undefined,observer:ResizeObserver|undefined;
-  const scene=new THREE.Scene(),assets:Asset[]=[],layers:Partial<Record<Side,Layers>>={};
+  const scene=new THREE.Scene(),assets:Asset[]=[],layers:Partial<Record<Side,Layers>>={};addSurfaceLights(scene);setSurfaceWarning('');
   let camera:THREE.OrthographicCamera;
   const draw=()=>{if(closed||frame||!renderer)return;frame=requestAnimationFrame(()=>{frame=0;if(!closed)renderer!.render(scene,camera)})};
-  function add(data:VoxelData,pink:boolean,order:number):Asset{
+  function add(data:VoxelData,pink:boolean,order:number,withSurface=true):Asset{
    const grid:VoxelGrid=decode(data);const [nz,ny,nx]=grid.shape_zyx as [number,number,number];
    const texture=new THREE.Data3DTexture(grid.values,nx,ny,nz);texture.format=THREE.RedFormat;texture.type=THREE.FloatType;
    texture.minFilter=texture.magFilter=THREE.NearestFilter;texture.unpackAlignment=1;texture.needsUpdate=true;
@@ -48,7 +52,7 @@ export default function KidneyVoxelScene({result,selected,side,density,segmented
    material.uniforms.density!.value=pink?options.current.density:.8;
    const mesh=new THREE.Mesh(new THREE.BoxGeometry(nx,ny,nz).translate(nx/2,ny/2,nz/2),material);
    mesh.matrixAutoUpdate=false;mesh.matrix.copy(volumeMatrix(grid));mesh.renderOrder=order;scene.add(mesh);
-   const asset={mesh,material,volume:texture,palette};assets.push(asset);return asset;
+   const asset:Asset={mesh,material,volume:texture,palette,data:grid,color:pink?0xf0b3c4:0xdbeaf4,order:order+.5,surfaceEnabled:withSurface};assets.push(asset);return asset;
   }
   function sync(){
    for(const kidney of result.kidneys.filter(k=>side==='both'||k.side===side)){
@@ -60,6 +64,19 @@ export default function KidneyVoxelScene({result,selected,side,density,segmented
     if(layer.experiment){layer.experiment.mesh.visible=!!enabled;layer.experiment.material.uniforms.density!.value=options.current.density}
     if(layer.dense){layer.dense.mesh.visible=options.current.showDense;layer.dense.material.uniforms.density!.value=.25}
    }
+   for(const asset of assets){
+    const show=asset.mesh.visible&&asset.surfaceEnabled&&options.current.surface>0;
+    if(show&&!asset.shell&&!asset.pending&&!asset.failed){
+     asset.pending=true;
+     void voxelSurface(asset.data,asset.color,options.current.surface,asset.order).then(shell=>{
+      if(closed){disposeSurface(shell);return}asset.pending=false;asset.shell=shell;scene.add(shell);sync();
+     }).catch(()=>{if(!closed){asset.pending=false;asset.failed=true;setSurfaceWarning('Для части объектов оболочка недоступна; HU-воксели сохранены.');sync()}});
+    }
+    if(asset.shell){asset.shell.visible=show;asset.shell.material.opacity=options.current.surface}
+   }
+   const visible=assets.filter(a=>a.surfaceEnabled&&a.mesh.visible);
+   setSurfacesReady(options.current.surface>0&&visible.length>0&&visible.every(a=>!!a.shell));
+   setSurfaceLoading(options.current.surface>0&&visible.some(a=>a.pending));
    draw();
   }
   update.current=sync;
@@ -81,7 +98,7 @@ export default function KidneyVoxelScene({result,selected,side,density,segmented
    observer=new ResizeObserver(resize);observer.observe(element!);resize();
    await Promise.all(kidneys.map(async k=>{
     const data=await api<Volume>(`/studies/${result.study_id}/kidneys/${k.side}/volume`,{signal:abort.signal});if(closed)return;
-    volumes.current[k.side]=data;layers[k.side]={base:data.tissue?add(data.tissue,true,0):undefined,dense:data.dense?add(data.dense,false,1):undefined,stones:[]};sync();
+    volumes.current[k.side]=data;layers[k.side]={base:data.tissue?add(data.tissue,true,0):undefined,dense:data.dense?add(data.dense,false,1,false):undefined,stones:[]};sync();
    }));
    await Promise.all(stones.map(async s=>{const data=await api<VoxelData>(`/studies/${result.study_id}/voxels/${s.id}`,{signal:abort.signal});if(closed)return;
     const asset=add(data,false,s.id===selected?3:2);layers[s.side]?.stones.push(asset)}));
@@ -89,10 +106,12 @@ export default function KidneyVoxelScene({result,selected,side,density,segmented
   }catch(e){if(!closed)setError(String(e))}}
   const abort=new AbortController();void start();
   return()=>{closed=true;abort.abort();update.current=()=>{};front.current=()=>{};cancelAnimationFrame(frame);observer?.disconnect();controls?.dispose();
-   assets.forEach(a=>{a.mesh.geometry.dispose();a.material.dispose();a.volume.dispose();a.palette.dispose()});renderer?.dispose();renderer?.domElement.remove()};
+   assets.forEach(a=>{a.shell?.geometry.dispose();a.shell?.material.dispose();a.mesh.geometry.dispose();a.material.dispose();a.volume.dispose();a.palette.dispose()});renderer?.dispose();renderer?.domElement.remove()};
  },[result.study_id,selected,side]);
  return <>
-  <div className="scene kidney-scene" ref={host} data-kidney-ready={ready&&!error} data-active-side={side} data-rendering="pink-voxels">
+  <div className="scene kidney-scene" ref={host} data-kidney-ready={ready&&!error} data-active-side={side} data-rendering="pink-voxels" data-surface-overlay={surfacesReady}>
+   {surfaceLoading&&<div className="surface-warning" role="status">Построение оболочки в фоновом потоке…</div>}
+   {surfaceWarning&&<div className="surface-warning" role="status">{surfaceWarning}</div>}
    {!ready&&!error&&<div className="scene-message">Загрузка розовых вокселей почки и HU-вокселей камней…</div>}
    {error&&<div className="scene-message error" role="alert">{error}</div>}
   </div>

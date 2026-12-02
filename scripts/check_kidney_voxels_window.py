@@ -51,7 +51,7 @@ try:
                 s=json.loads(raw)
                 if time.monotonic()-started>100:raise RuntimeError('Timeout: '+stage)
                 if s['errors']:raise RuntimeError(str(s['errors']))
-                if stage=='open' and s['study']:
+                if stage=='open' and s.get('study'):
                     js("[...document.querySelectorAll('.segmented button')][1].click()")
                     stage='default'
                 elif stage=='default' and s['ready'] and s['status']=='right:available':

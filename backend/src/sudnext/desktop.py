@@ -32,6 +32,7 @@ from .config import ROOT, UPLOAD_LIMIT
 from .preferences import Preferences
 from .desktop_settings import SettingsDialog
 from .desktop_series import SeriesDialog
+from .desktop_theme import clinical_stylesheet
 from .mailconfig import mail_environment
 
 
@@ -209,7 +210,7 @@ class Window(QMainWindow):
             (self.export_action,'Экспорт изображений','Export images'),(self.guide_action,'Инструкция','User guide'),
             (self.quit_action,'Выход','Exit')):action.setText(english if en else ru)
         dark=self.preferences.theme=='dark'
-        self.setStyleSheet('QMainWindow,QToolBar,QStatusBar{background:#101e2b;color:#e1ecf5} QToolButton{color:#e1ecf5;padding:8px} QToolButton:hover{background:#214052}' if dark else '')
+        self.setStyleSheet(clinical_stylesheet(dark))
         if self.settings_available:
             value=json.dumps({'theme':self.preferences.theme,'language':self.preferences.language})
             self.page.runJavaScript("localStorage.setItem('sudnext.theme',"+json.dumps(self.preferences.theme)+");window.dispatchEvent(new CustomEvent('sudnext:preferences',{detail:"+value+"}));")

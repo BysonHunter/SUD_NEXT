@@ -8,11 +8,19 @@ const resetToken=new URLSearchParams(location.hash.slice(1)).get('reset');
 if(resetToken) history.replaceState(null,'',location.pathname+location.search);
 
 export function AccountGate({children}:{children:(user:Account,logout:()=>Promise<void>)=>ReactNode}){
+ const [theme,setTheme]=useState(()=>localStorage.getItem('sudnext.theme')==='dark'?'dark':'light');
  const [account,setAccount]=useState<Account|null>(null);
  const [token,setToken]=useState(resetToken||'');
  const [page,setPage]=useState(resetToken?'reset':'login');
  const [message,setMessage]=useState('');
  const [working,setWorking]=useState(false);
+ useEffect(()=>{
+  const changed=(event:Event)=>{const value=(event as CustomEvent<{theme?:string}>).detail;
+   if(value?.theme==='light'||value?.theme==='dark'){setTheme(value.theme);document.documentElement.dataset.theme=value.theme}
+  };
+  window.addEventListener('sudnext:preferences',changed);
+  return()=>window.removeEventListener('sudnext:preferences',changed);
+ },[]);
  useEffect(()=>{
   let acceptAccount=!resetToken;
   const openReset=()=>{
@@ -20,7 +28,7 @@ export function AccountGate({children}:{children:(user:Account,logout:()=>Promis
    if(!value)return;
    acceptAccount=false;
    history.replaceState(null,'',location.pathname+location.search);
-   setAccount(null);setToken(value);setPage('reset');setMessage('');
+   setTheme(localStorage.getItem('sudnext.theme')==='dark'?'dark':'light');setAccount(null);setToken(value);setPage('reset');setMessage('');
   };
   if(acceptAccount)void api<Account>('/me').then(value=>{if(acceptAccount)setAccount(value)}).catch(()=>{});
   window.addEventListener('hashchange',openReset);
@@ -51,9 +59,10 @@ export function AccountGate({children}:{children:(user:Account,logout:()=>Promis
    }
   }catch(error){setMessage(String(error))}finally{setWorking(false)}
  }
- if(account)return children(account,async()=>{await post('/logout',{});setAccount(null);setPage('login')});
+ if(account)return children(account,async()=>{await post('/logout',{});setTheme(localStorage.getItem('sudnext.theme')==='dark'?'dark':'light');setAccount(null);setPage('login')});
  const title={login:'Вход в SUD Next',register:'Регистрация',forgot:'Восстановление пароля',reset:'Новый пароль'}[page];
  return <main className="account-page"><form className="account-card" key={page} onSubmit={e=>void submit(e)}>
+  <button className="auth-theme" type="button" onClick={()=>{const next=document.documentElement.dataset.theme==='dark'?'light':'dark';setTheme(next);document.documentElement.dataset.theme=next;localStorage.setItem('sudnext.theme',next)}}>{theme==='dark'?'☼ Светлая тема':'☾ Тёмная тема'}</button>
   <Brand/>
   <h1>{title}</h1>
   {page==='forgot'&&<p>Укажите email вашей учётной записи. Мы отправим одноразовую ссылку для установки нового пароля; она действует 30 минут.</p>}
