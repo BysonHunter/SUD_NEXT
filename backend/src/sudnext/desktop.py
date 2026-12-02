@@ -28,10 +28,11 @@ from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngin
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import (QApplication,QFileDialog,QMainWindow,QMessageBox,QToolBar,
     QDialog,QFormLayout,QLineEdit,QLabel,QDialogButtonBox)
-from .config import ROOT, UPLOAD_LIMIT
+from .config import ROOT, CHUNK_UPLOAD_LIMIT
 from .preferences import Preferences
 from .desktop_settings import SettingsDialog
 from .desktop_series import SeriesDialog
+from .desktop_theme import clinical_stylesheet
 from .mailconfig import mail_environment
 
 
@@ -61,8 +62,8 @@ def pack_folder(folder, destination, progress=lambda _:None,selected_files=None)
         for i,path in enumerate(files):
             archive.write(path,path.relative_to(folder).as_posix())
             progress(f'Подготовка папки: {i+1}/{len(files)} файлов')
-    if Path(destination).stat().st_size>UPLOAD_LIMIT:
-        raise ValueError('Подготовленный архив превышает 2 ГиБ. Выберите одну серию.')
+    if Path(destination).stat().st_size>CHUNK_UPLOAD_LIMIT:
+        raise ValueError('Подготовленный архив превышает настроенный лимит загрузки.')
 
 
 class FolderImport(QThread):
@@ -92,26 +93,11 @@ class FolderImport(QThread):
                 archive = Path(temporary)/'DICOM.zip'
                 base,files,report=source_files(self.folder,self.native_only,self.progress.emit,choose=self.choose_series)
                 pack_folder(base,archive,self.progress.emit,selected_files=files)
-                parts = urlsplit(self.url)
-                connection = http.client.HTTPConnection(parts.hostname,parts.port,timeout=120)
-                try:
-                    connection.putrequest('POST','/api/studies')
-                    connection.putheader('Content-Type','application/zip')
-                    connection.putheader('Content-Length',str(archive.stat().st_size))
-                    connection.putheader('X-Filename',quote(Path(self.folder).name+'.zip'))
-                    connection.putheader('Cookie',self.cookie)
-                    connection.putheader('Origin',self.url)
-                    if report.get('selected_series_code'):connection.putheader('X-Dicom-Series',report['selected_series_code'])
-                    connection.endheaders()
-                    with archive.open('rb') as stream:
-                        total=0
-                        for chunk in iter(lambda:stream.read(1024**2),b''):
-                            connection.send(chunk);total+=len(chunk)
-                            self.progress.emit(f'Импорт в локальное хранилище: {100*total//archive.stat().st_size}%')
-                    response=connection.getresponse();value=json.loads(response.read())
-                    if response.status!=202: raise ValueError(value.get('detail','Ошибка импорта'))
-                    self.complete.emit(value['id'])
-                finally: connection.close()
+                from .upload_client import upload_archive,transport
+                value=upload_archive(archive,Path(self.folder).name+'.zip',transport(self.url,self.cookie),
+                    lambda percent:self.progress.emit(f'Импорт в локальное хранилище: {percent}%'),
+                    selected_series=report.get('selected_series_code'))
+                self.complete.emit(value['id'])
         except ImportCancelled:self.cancelled.emit()
         except Exception as exc: self.failed.emit(str(exc))
 
@@ -209,7 +195,7 @@ class Window(QMainWindow):
             (self.export_action,'Экспорт изображений','Export images'),(self.guide_action,'Инструкция','User guide'),
             (self.quit_action,'Выход','Exit')):action.setText(english if en else ru)
         dark=self.preferences.theme=='dark'
-        self.setStyleSheet('QMainWindow,QToolBar,QStatusBar{background:#101e2b;color:#e1ecf5} QToolButton{color:#e1ecf5;padding:8px} QToolButton:hover{background:#214052}' if dark else '')
+        self.setStyleSheet(clinical_stylesheet(dark))
         if self.settings_available:
             value=json.dumps({'theme':self.preferences.theme,'language':self.preferences.language})
             self.page.runJavaScript("localStorage.setItem('sudnext.theme',"+json.dumps(self.preferences.theme)+");window.dispatchEvent(new CustomEvent('sudnext:preferences',{detail:"+value+"}));")

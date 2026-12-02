@@ -68,7 +68,7 @@ def initialize():
         if 'undoes' not in columns: con.execute('ALTER TABLE reviews ADD COLUMN undoes INTEGER')
         study_columns={row['name'] for row in con.execute('PRAGMA table_info(studies)')}
         for name,kind in [('analysis_root','TEXT'),('parent_id','TEXT'),
-                          ('analysis_version','INTEGER NOT NULL DEFAULT 1'),('requested_by','TEXT')]:
+                          ('analysis_version','INTEGER NOT NULL DEFAULT 1'),('requested_by','TEXT'),('deletion_pending','INTEGER NOT NULL DEFAULT 0')]:
             if name not in study_columns:con.execute(f'ALTER TABLE studies ADD COLUMN {name} {kind}')
         con.execute('CREATE UNIQUE INDEX IF NOT EXISTS analysis_versions ON studies(analysis_root,analysis_version) WHERE analysis_root IS NOT NULL')
 
@@ -119,7 +119,7 @@ def reserve_analysis_version(identity,actor,expected_version):
             con.execute('BEGIN IMMEDIATE')
             row=con.execute('SELECT * FROM studies WHERE id=?',(identity,)).fetchone()
             if row is None:raise KeyError(identity)
-            if not actor['admin'] and (row['owner']!=actor['username'] or row['removed_at'] or row['archived_at']):
+            if not actor['admin'] and (row['owner']!=actor['username']):
                 raise KeyError(identity)
             if row['state'] not in ('complete','failed','cancelled','archived'):
                 raise RuntimeError('Дождитесь завершения текущего анализа.')

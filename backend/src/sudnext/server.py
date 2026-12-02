@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import threading
+import time
 from urllib.parse import urlsplit,unquote
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import Response, FileResponse
@@ -15,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 import numpy as np
 from .config import ROOT, DATA, VERSION, MODEL, UPLOAD_LIMIT
-from . import accounts, storage
+from . import accounts, storage, chunked_upload
 from .viewer import result_for,volume_for,image_png,mesh_for,kidney_for,voxels_for
 from .preferences import Preferences,read_preferences,save_preferences
 
@@ -24,7 +25,12 @@ settings_lock = threading.Lock()
 
 
 def supervise():
+    next_cleanup = 0.0
     while not stop.wait(.5):
+        if time.monotonic() >= next_cleanup:
+            try: chunked_upload.cleanup()
+            except OSError: pass
+            next_cleanup = time.monotonic()+300
         with storage.database() as db:
             db.execute('BEGIN IMMEDIATE')
             row = db.execute("SELECT id FROM studies WHERE state='queued' ORDER BY created LIMIT 1").fetchone()
@@ -72,6 +78,7 @@ app = FastAPI(title='SUD Next',version=VERSION,lifespan=lifespan)
 
 
 app.include_router(accounts.router)
+app.include_router(chunked_upload.router)
 
 
 @app.middleware('http')
@@ -95,10 +102,14 @@ async def local_boundary(request:Request,call_next):
         if len(parts)>=3 and parts[1]=='studies':
             try:
                 study = await asyncio.to_thread(storage.get_study,parts[2])
-                if not actor['admin'] and (study['owner']!=actor['username']
-                        or study['removed_at'] or study['archived_at']):
+                if not actor['admin'] and study['owner']!=actor['username']:
                     raise KeyError(parts[2])
-                if study['archived_at'] and (len(parts)<4 or parts[3] not in ('archive','reprocess')):
+                if parts[-1]!='permanent':
+                    with storage.database() as db:
+                        pending=db.execute('SELECT deletion_pending FROM accounts WHERE username=?',(study['owner'],)).fetchone()
+                    if study['deletion_pending'] or (pending and pending['deletion_pending']):
+                        raise KeyError(parts[2])
+                if study['state']=='archived' and (len(parts)<4 or parts[3] not in ('archive','reprocess','restore','permanent')):
                     raise KeyError(parts[2])
             except (ValueError,KeyError):
                 from fastapi.responses import JSONResponse
@@ -168,10 +179,16 @@ def create_desktop_admin(body:DesktopAdministrator,request:Request):
 
 
 @app.get('/api/studies')
-def list_studies(request: Request):
+def list_studies(request: Request, include_archived:bool=False):
     actor = request.state.actor
-    return [s for s in storage.studies() if actor['admin'] or
-            (s['owner']==actor['username'] and not s['removed_at'] and not s['archived_at'])]
+    rows=[s for s in storage.studies() if actor['admin'] or
+            (s['owner']==actor['username'] and (include_archived or (not s['removed_at'] and not s['archived_at'])))]
+    if actor['admin']:
+        with storage.database() as db:
+            pending={r['username'] for r in db.execute('SELECT username FROM accounts WHERE deletion_pending=1')}
+        for row in rows:
+            if row['owner'] in pending: row['deletion_pending']=1
+    return rows
 
 
 @app.post('/api/studies',status_code=202)
@@ -295,10 +312,28 @@ def kidney_volume(identity:str,side:str,experimental:bool=False):
     except KeyError:raise HTTPException(404,'Почка не найдена')
 
 
+@app.get('/api/studies/{identity}/kidneys/{side}/surface')
+def kidney_surface(identity:str,side:str,experimental:bool=False):
+    require_result(identity)
+    from .segmentation.surface import kidney_surface_for
+    try:return kidney_surface_for(identity,side,experimental)
+    except KeyError:raise HTTPException(404,'Почка не найдена')
+    except ValueError as exc:raise HTTPException(422,str(exc)) from exc
+
+
 @app.get('/api/studies/{identity}/voxels/{stone_id}')
 def stone_voxels(identity:str,stone_id:str):
     require_result(identity)
     try:return voxels_for(identity,stone_id)
+    except KeyError:raise HTTPException(404,'Камень не найден')
+    except ValueError as exc:raise HTTPException(422,str(exc)) from exc
+
+
+@app.get('/api/studies/{identity}/stone-surfaces/{stone_id}')
+def stone_surface(identity:str,stone_id:str,cut:bool=False):
+    require_result(identity)
+    from .stone_surface import stone_surface_for
+    try:return stone_surface_for(identity,stone_id,cut)
     except KeyError:raise HTTPException(404,'Камень не найден')
     except ValueError as exc:raise HTTPException(422,str(exc)) from exc
 
@@ -371,8 +406,8 @@ def log(identity:str):
 @app.post('/api/studies/{identity}/cancel')
 def cancel_study(identity: str):
     with storage.database() as db:
-        updated = db.execute('''UPDATE studies SET state=CASE WHEN state='queued'
-            THEN 'cancelled' ELSE 'cancelling' END WHERE id=? AND state IN ('queued','running')''',
+        updated = db.execute('''UPDATE studies SET state=CASE WHEN state IN ('queued','awaiting_series')
+            THEN 'cancelled' ELSE 'cancelling' END WHERE id=? AND state IN ('queued','running','awaiting_series')''',
             (identity,)).rowcount
     if not updated:
         raise HTTPException(409,'Обработку уже нельзя отменить')
@@ -381,40 +416,63 @@ def cancel_study(identity: str):
 
 @app.delete('/api/studies/{identity}')
 def remove_study(identity: str, request: Request):
+    # Compatibility endpoint: archive without removing results.
+    return archive_study(identity)
+
+
+@app.delete('/api/studies/{identity}/permanent')
+def permanently_remove_study(identity:str,request:Request):
+    accounts.require_admin(request)
+    if request.headers.get('x-confirm-delete') != identity:
+        raise HTTPException(400,'Требуется подтверждение окончательного удаления исследования.')
+    from .lifecycle import delete_study
+    return delete_study(identity)
+
+
+@app.post('/api/studies/{identity}/archive')
+def archive_study(identity:str):
+    from .lifecycle import TERMINAL
     with storage.database() as db:
         db.execute('BEGIN IMMEDIATE')
-        study = db.execute('SELECT state,removed_at,archived_at,owner FROM studies WHERE id=?',(identity,)).fetchone()
-        if study is None or study['archived_at']:
-            raise HTTPException(404,'Исследование не найдено')
-        if study['state'] in ('uploading','queued','running','cancelling','archiving'):
-            raise HTTPException(409,'Дождитесь завершения обработки')
-        if not request.state.actor['admin']:
-            db.execute('UPDATE studies SET removed_at=? WHERE id=?',(storage.now(),identity))
-            return {'ok':True}
-        previous = study['state']
-        db.execute("UPDATE studies SET state='archiving' WHERE id=?",(identity,))
-    from .archiving import retain_source,purge_derived,source_lock
-    try:
-        with source_lock:
-            retain_source(identity)
-            volume_for.cache_clear()
-            purge_derived(identity)
-        with storage.database() as db:
-            db.execute("UPDATE studies SET archived_at=?,state='archived',error=NULL WHERE id=?",(storage.now(),identity))
-    except (OSError,ValueError,KeyError) as exc:
-        storage.state(identity,previous,'Архивирование не завершено; повторите операцию.')
-        raise HTTPException(500,'Архивирование не завершено; рабочие данные не объявлены удалёнными.') from exc
+        row=db.execute('SELECT state FROM studies WHERE id=?',(identity,)).fetchone()
+        if row is None: raise HTTPException(404,'Исследование не найдено')
+        if row['state'] not in TERMINAL: raise HTTPException(409,'Дождитесь завершения обработки')
+        db.execute('UPDATE studies SET archived_at=COALESCE(archived_at,?),removed_at=NULL WHERE id=?',(storage.now(),identity))
+    return {'ok':True}
+
+
+@app.post('/api/studies/{identity}/restore')
+def restore_study(identity:str):
+    with storage.database() as db:
+        db.execute('BEGIN IMMEDIATE')
+        row=db.execute('SELECT state FROM studies WHERE id=?',(identity,)).fetchone()
+        if row is None: raise HTTPException(404,'Исследование не найдено')
+        if row['state']=='archived':
+            raise HTTPException(409,'Старый архив содержит только исходные данные. Запустите повторный анализ.')
+        db.execute('UPDATE studies SET archived_at=NULL,removed_at=NULL WHERE id=?',(identity,))
     return {'ok':True}
 
 
 @app.get('/api/studies/{identity}/archive')
 def source_archive(identity: str, request: Request):
-    accounts.require_admin(request)
-    from .archiving import source_path
-    path = source_path(identity)
-    if not path.is_file():
-        raise HTTPException(404,'Исходный ZIP отсутствует')
-    return FileResponse(path,media_type='application/zip',filename='DICOM.zip')
+    study = require_study(identity)
+    if study['state'] not in ('complete','failed','cancelled','archived','awaiting_series','queued','running','cancelling'):
+        raise HTTPException(409,'Дождитесь завершения передачи архива.')
+    from .archiving import source_path,source_lock
+    from .reanalysis import source_kind
+    with source_lock:
+        try: kind=source_kind(identity)
+        except FileNotFoundError: raise HTTPException(404,'Исходный ZIP отсутствует')
+        path = source_path(identity)
+    import zipfile
+    if not path.is_file() or not zipfile.is_zipfile(path):
+        raise HTTPException(404,'Исходный ZIP отсутствует или не завершён')
+    if not path.resolve().is_relative_to(storage.DATA.resolve()) or path.is_symlink():
+        raise HTTPException(404,'Исходный ZIP недоступен')
+    name=study['name'].replace('\\','/').rsplit('/',1)[-1]
+    name=''.join(c for c in name if ord(c)>=32 and ord(c)!=127)[:170]
+    filename=(name if name.lower().endswith('.zip') else name+'.zip') if kind=='DICOM' else 'SUD_NEXT_prepared_HU_'+identity+'.zip'
+    return FileResponse(path,media_type='application/zip',filename=filename,headers={'Cache-Control':'no-store'})
 
 
 @app.get('/api/studies/{identity}/reprocess')
@@ -446,3 +504,7 @@ def reprocess(identity:str,body:ReanalysisRequest,request:Request):
 
 static = ROOT/'frontend/dist'
 if static.exists(): app.mount('/',StaticFiles(directory=static,html=True),name='interface')
+
+# Outermost ASGI boundary: covers streamed responses as well as endpoint execution.
+from .lifecycle import DeletionBoundary
+app.add_middleware(DeletionBoundary)

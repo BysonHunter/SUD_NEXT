@@ -3,6 +3,7 @@ from PySide6.QtWidgets import (QDialog,QVBoxLayout,QFormLayout,QHBoxLayout,QLabe
     QLineEdit,QPushButton,QFileDialog,QComboBox,QSpinBox,QDoubleSpinBox,QCheckBox,QDialogButtonBox,QMessageBox,
     QGroupBox,QGridLayout,QScrollArea,QWidget)
 from .preferences import Preferences
+from .desktop_theme import clinical_stylesheet
 
 
 class SettingsDialog(QDialog):
@@ -12,11 +13,7 @@ class SettingsDialog(QDialog):
         self.setWindowTitle('Настройки SUD Next / Settings')
         available=self.screen().availableGeometry()
         self.setMinimumWidth(min(900,available.width()-40))
-        if value.theme=='dark':
-            self.setStyleSheet('QDialog,QScrollArea,QScrollArea>QWidget>QWidget{background:#101e2b;color:#e1ecf5}'
-                'QLabel,QGroupBox,QCheckBox{color:#e1ecf5} QGroupBox{border:1px solid #35536b;border-radius:6px;margin-top:16px;padding-top:18px}'
-                'QLineEdit,QSpinBox,QDoubleSpinBox,QComboBox{background:#1c3042;color:#e1ecf5;padding:5px;border:1px solid #35536b;border-radius:4px}'
-                'QPushButton{padding:7px;background:#214052;color:#e1ecf5;border:1px solid #417086;border-radius:4px}')
+        self.setStyleSheet(clinical_stylesheet(value.theme=='dark'))
         outer=QVBoxLayout(self);scroll=QScrollArea();scroll.setWidgetResizable(True)
         content=QWidget();layout=QVBoxLayout(content);scroll.setWidget(content);outer.addWidget(scroll)
         self.resize(min(980,available.width()-40),min(850 if can_edit_detection else 670,available.height()-60));form=QFormLayout()
@@ -27,6 +24,7 @@ class SettingsDialog(QDialog):
         form.addRow(tr('Язык настольных меню','Desktop menu language'),self.language)
         self.theme=QComboBox();self.theme.addItem(tr('Тёмная','Dark'),'dark');self.theme.addItem(tr('Светлая','Light'),'light')
         self.theme.setCurrentIndex(self.theme.findData(value.theme));form.addRow(tr('Тема','Theme'),self.theme)
+        self.theme.currentIndexChanged.connect(lambda _:self.setStyleSheet(clinical_stylesheet(self.theme.currentData()=='dark')))
         for key,label in (('dicom_input',tr('Входная папка DICOM','Default DICOM folder')),
                           ('output_folder',tr('Папка экспорта результатов','Export folder')),
                           ('model_path',tr('Веса YOLO26 (.pt)','YOLO26 weights (.pt)'))):

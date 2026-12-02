@@ -56,5 +56,5 @@ export function AnalysisVersions({study,studies,onSelect}:{study:Study;studies:S
  const family=study.analysis_root||study.id;
  const versions=studies.filter(s=>(s.analysis_root||s.id)===family).sort((a,b)=>(a.analysis_version||1)-(b.analysis_version||1));
  if(versions.length<2&&!study.parent_id)return null;
- return <div className="analysis-versions"><label>Версия анализа <select aria-label="Версия анализа" value={study.id} onChange={e=>onSelect(e.target.value)}>{versions.map(s=><option key={s.id} value={s.id} disabled={!!s.archived_at}>Версия {s.analysis_version||1} · {new Date(s.created).toLocaleString('ru-RU')}{s.archived_at?' · архив':s.state==='complete'?' · готово':' · '+s.state}</option>)}</select></label><span>Отметки находок принадлежат выбранной версии.</span></div>;
+ return <div className="analysis-versions"><label>Версия анализа <select aria-label="Версия анализа" value={study.id} onChange={e=>onSelect(e.target.value)}>{versions.map(s=><option key={s.id} value={s.id} disabled={s.state==='archived'||!!s.deletion_pending}>Версия {s.analysis_version||1} · {new Date(s.created).toLocaleString('ru-RU')}{s.archived_at?' · архив':s.state==='complete'?' · готово':' · '+s.state}</option>)}</select></label><span>Отметки находок принадлежат выбранной версии.</span></div>;
 }

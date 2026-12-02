@@ -51,8 +51,8 @@ try:
                 s=json.loads(raw)
                 if time.monotonic()-started>100:raise RuntimeError('Timeout: '+stage)
                 if s['errors']:raise RuntimeError(str(s['errors']))
-                if stage=='open' and s['study']:
-                    js("[...document.querySelectorAll('.segmented button')][1].click()")
+                if stage=='open' and s.get('study'):
+                    js("[...document.querySelectorAll('.viewer-toolbar .segmented button')][1].click()")
                     stage='default'
                 elif stage=='default' and s['ready'] and s['status']=='right:available':
                     assert s['side']=='right',s
@@ -74,7 +74,7 @@ try:
                 elif stage=='dense' and s['theme']=='light' and not s['dense']:
                     assert s['retained'] and s['camera']==checks['baseline']['camera'],s
                     window.grab().save(str(output/'pink-light.png'));checks['dense_toggle']=s
-                    js("[...document.querySelectorAll('.segmented button')][2].click()")
+                    js("[...document.querySelectorAll('.viewer-toolbar .segmented button')][2].click()")
                     stage='stone'
                 elif stage=='stone' and s['stoneReady']:
                     window.grab().save(str(output/'stone-voxels.png'));checks['stone']=s

@@ -113,11 +113,11 @@ class ReanalysisTests(unittest.TestCase):
 
     def test_admin_can_repeat_removed_or_archived_owner_study(self):
         self.assertEqual(self.owner.delete(self.base).status_code,200)
-        self.assertEqual(self.owner.get(self.base+'/reprocess').status_code,404)
+        self.assertEqual(self.owner.get(self.base+'/reprocess').status_code,200)
         self.assertEqual(self.client.delete(self.base).status_code,200)
         plan=self.plan(self.client);created=self.start(plan,self.client)
         self.assertEqual(storage.get_study(created)['owner'],'owner')
-        self.assertTrue(archive_path(self.identity).is_file())
+        self.assertTrue((self.root/'input.zip').is_file())
         self.assertIsNone(storage.get_study(created)['removed_at'])
 
     def test_prepared_hu_preview_is_read_only_and_replay_is_explicit(self):

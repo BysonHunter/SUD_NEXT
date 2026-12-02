@@ -133,5 +133,18 @@ class SegmentationAPITests(unittest.TestCase):
         accounts.add_account('other','other@example.org','other-test-password')
         with TestClient(app) as client:
             self.assertEqual(client.get(self.base+'/kidneys/right/volume?experimental=true').status_code,401)
+            self.assertEqual(client.get(self.base+'/kidneys/right/surface?experimental=true').status_code,401)
             client.post('/api/login',json=dict(username='other',password='other-test-password'))
             self.assertEqual(client.get(self.base+'/kidneys/right/volume?experimental=true').status_code,404)
+            self.assertEqual(client.get(self.base+'/kidneys/right/surface?experimental=true').status_code,404)
+
+    def test_smooth_shell_cache_and_source_result_are_immutable(self):
+        from sudnext import storage
+        root=storage.study_dir(self.identity)
+        before=(root/'run/result.json').read_bytes()
+        response=self.client.get(self.base+'/kidneys/right/surface?experimental=true')
+        self.assertEqual(response.status_code,200)
+        self.assertEqual(response.json()['coordinate_frame'],'display_grid_xyz')
+        with patch('sudnext.segmentation.surface.smooth_tissue_surface',side_effect=AssertionError('cached')):
+            self.assertEqual(self.client.get(self.base+'/kidneys/right/surface?experimental=true').json(),response.json())
+        self.assertEqual((root/'run/result.json').read_bytes(),before)
